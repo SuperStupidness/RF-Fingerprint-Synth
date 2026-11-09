@@ -1,0 +1,22 @@
+{
+ "what_it_is": "Leakage level injected under --leak-cal: 10 log10(10^((L + gain_db)/10) + 10^(add_dbc/10)), L = the lo_leakage.json level drawn for the run. On real July runs the null-tail tone (burst_features tone_db) reads as the table level times a gain plus a fixed coherent part: 89_433 +0.00 dB and -73.2 dB, 89_2400 +0.21 dB and -70.7 dB (fit over ~2150 runs each, median abs error 0.09 / 0.22 dB). The twins read the injected level at -0.18 / -0.13 dB with no such part (-75.3 dB at 2400). These constants make the twins' tail tone read as the real one; the gap was -0.29 / -0.69 dB at fleet median. Whether the coherent part is TX or RX side is not resolved by a 230 us tail. 89_2400 gain_db raised 0.34 -> 0.72 after one check build (tail tone still -0.31 dB at fleet median with 0.34: the per-run fit's gain is noisy at 2400, median abs error 0.22 dB). Gain 77 (same fit, 2026-11-07): 77_433 real +0.00 dB / -67.8 dB, twins -0.18 / -69.7; 77_2400 real +0.13 / -58.4, twins -0.13 / -66.7.",
+ "source": "2026-11-07, generator Claude",
+ "configs": {
+  "89_433": {
+   "gain_db": 0.18,
+   "add_dbc": -73.0
+  },
+  "89_2400": {
+   "gain_db": 0.72,
+   "add_dbc": -72.4
+  },
+  "77_433": {
+   "gain_db": 0.18,
+   "add_dbc": -72.2
+  },
+  "77_2400": {
+   "gain_db": 0.26,
+   "add_dbc": -58.9
+  }
+ }
+}

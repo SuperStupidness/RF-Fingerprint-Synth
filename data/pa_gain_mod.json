@@ -1,9 +1,9 @@
 {
  "format_version": 1,
- "what_it_is": "Per-burst complex gain modulation at gain 89 (433/915 MHz): g_j = 1 + amp * exp(j(2 pi freq_hz j / f_burst + phase)), phase at the run's first burst set by phase_rad / phase_sd_rad (not random: the modulation starts with the transmission). Transmit-side: unchanged when the level into the BB60 drops ~20 dB (D:/gain_experiment). Fleet-common: same frequency on all 24 radios and both sessions (July/August), size within ~+-10 %. Not a fingerprint.",
+ "what_it_is": "Per-burst complex gain modulation at gain 89 (433/915/2400 MHz): g_j = 1 + amp * exp(j(2 pi freq_hz j / f_burst + phase)), phase at the run's first burst set by phase_rad / phase_sd_rad (not random: the modulation starts with the transmission). Transmit-side: unchanged when the level into the BB60 drops ~20 dB (D:/gain_experiment). Fleet-common: same frequency on all 24 radios and both sessions (July/August), size within ~+-10 %. Not a fingerprint.",
  "measurement": "Per-burst complex gain of each burst against the run average, strongest line in +-20 Hz at the burst rate; amp = |complex amplitude| (half the peak-to-peak gain swing). July training sessions only: 24 radios x runs [2, 7].",
  "frequency_note": "Frequencies are as seen at the burst rate; a true frequency of 766.28*k + f cannot be excluded, but a per-burst gain that large rules out k != 0 averaging within a 1.3 ms burst.",
- "absent": "89_2400 and every gain-77 config: no consistent line (< 0.8 % peak-to-peak, random frequency).",
+ "absent": "Nothing. Gain 77 (all bands) and 89_2400 were listed here on the gain step alone, below the 0.8 % threshold; per-burst fits show the modulation at every config, at the band's rate. The gain-77 entries are opt-in (--pa-mod-full).",
  "configs": {
   "89_433": {
    "freq_hz": -2.15,
@@ -48,6 +48,262 @@
     ],
     "regrowth_swing_db_real": 2.173,
     "regrowth_swing_db_model_depth1": 2.767
+   },
+   "broadband": {
+    "pre_rms": 0.085,
+    "data_rms": 0.031
+   },
+   "inband": {
+    "depth": 0.74
+   },
+   "per_b": {
+    "amp": 0.2682,
+    "bb_pre": 0.46448,
+    "bb_data": 0.1694
+   },
+   "broadband_shape": {
+    "what_it_is": "Measured spectrum of the broadband part of the PA modulation: the burst-to-burst residual's two leading SVD patterns (aligned burst minus its complex gain times the run average) less their least-squares fit on x, x(n+-5), conj x, x', x|x|^2. Power per 100 kHz bin, dB re the data power, fleet mean, separately on the data portion and the preamble. Used with --pa-mod-shaped: an additive pattern of this spectrum, drawn once per run, times the modulation phasor, rms = per_b x the radio's |b|, in place of the white multiplicative 'broadband' part.",
+    "measurement": "real July 89_433, 24 radios x runs 21-40 (2026-11-07); rms/|b_measured| sd over radios 0.004 (data), r 0.94 with |b|",
+    "f_hz": [
+     -2450000.0,
+     -2350000.0,
+     -2250000.0,
+     -2150000.0,
+     -2050000.0,
+     -1950000.0,
+     -1850000.0,
+     -1750000.0,
+     -1650000.0,
+     -1550000.0,
+     -1450000.0,
+     -1350000.0,
+     -1250000.0,
+     -1150000.0,
+     -1050000.0,
+     -950000.0,
+     -850000.0,
+     -750000.0,
+     -650000.0,
+     -550000.0,
+     -450000.0,
+     -350000.0,
+     -250000.0,
+     -150000.0,
+     -50000.0,
+     50000.0,
+     150000.0,
+     250000.0,
+     350000.0,
+     450000.0,
+     550000.0,
+     650000.0,
+     750000.0,
+     850000.0,
+     950000.0,
+     1050000.0,
+     1150000.0,
+     1250000.0,
+     1350000.0,
+     1450000.0,
+     1550000.0,
+     1650000.0,
+     1750000.0,
+     1850000.0,
+     1950000.0,
+     2050000.0,
+     2150000.0,
+     2250000.0,
+     2350000.0,
+     2450000.0
+    ],
+    "data_db": [
+     -82.93,
+     -82.91,
+     -82.53,
+     -81.98,
+     -81.45,
+     -71.89,
+     -63.71,
+     -58.76,
+     -55.71,
+     -50.21,
+     -46.78,
+     -45.54,
+     -44.62,
+     -43.57,
+     -42.28,
+     -40.31,
+     -38.63,
+     -36.37,
+     -36.93,
+     -42.27,
+     -44.18,
+     -43.96,
+     -43.48,
+     -42.34,
+     -41.59,
+     -41.6,
+     -42.46,
+     -43.61,
+     -44.06,
+     -44.09,
+     -42.15,
+     -36.87,
+     -36.26,
+     -38.55,
+     -40.37,
+     -42.2,
+     -43.6,
+     -44.57,
+     -45.41,
+     -46.7,
+     -49.93,
+     -55.33,
+     -58.08,
+     -63.17,
+     -71.62,
+     -81.37,
+     -82.06,
+     -82.5,
+     -82.91,
+     -83.05
+    ],
+    "pre_db": [
+     -77.66,
+     -89.22,
+     -99.35,
+     -106.05,
+     -100.92,
+     -74.36,
+     -60.73,
+     -54.81,
+     -52.55,
+     -50.54,
+     -43.73,
+     -40.83,
+     -38.68,
+     -37.22,
+     -36.58,
+     -36.67,
+     -38.71,
+     -39.03,
+     -37.38,
+     -38.06,
+     -36.56,
+     -34.68,
+     -35.85,
+     -38.81,
+     -44.35,
+     -43.88,
+     -38.84,
+     -35.83,
+     -34.69,
+     -36.75,
+     -37.63,
+     -37.24,
+     -38.85,
+     -38.51,
+     -37.05,
+     -36.02,
+     -37.17,
+     -38.63,
+     -40.63,
+     -43.76,
+     -49.34,
+     -51.91,
+     -54.22,
+     -59.88,
+     -72.75,
+     -94.43,
+     -106.28,
+     -99.55,
+     -89.29,
+     -82.13
+    ],
+    "rms_data": 0.04859,
+    "rms_pre": 0.07096,
+    "per_b": {
+     "data": 0.253,
+     "pre": 0.387
+    },
+    "per_b_note": "rms / |b| with |b| the generator's cubic (less the quintic shift); measured rms / |b_run_fit| = 0.2536 / 0.3705 x 1.045 (mean |b_run_fit| / mean generator |b|)",
+    "data_db_pre": [
+     -117.11,
+     -117.09,
+     -116.71,
+     -116.16,
+     -115.63,
+     -106.07,
+     -86.72,
+     -62.17,
+     -47.58,
+     -26.04,
+     -20.95,
+     -19.7,
+     -18.63,
+     -17.56,
+     -16.29,
+     -13.72,
+     -12.65,
+     -9.29,
+     -10.19,
+     -18.57,
+     -18.21,
+     -18.34,
+     -17.9,
+     -16.38,
+     -15.28,
+     -15.41,
+     -16.51,
+     -17.96,
+     -18.49,
+     -18.19,
+     -18.36,
+     -10.0,
+     -9.48,
+     -12.37,
+     -13.99,
+     -16.13,
+     -17.4,
+     -18.55,
+     -19.33,
+     -20.75,
+     -25.63,
+     -45.62,
+     -57.63,
+     -83.44,
+     -105.8,
+     -115.55,
+     -116.24,
+     -116.68,
+     -117.09,
+     -117.23
+    ],
+    "env_abs": [
+     0.15,
+     0.45,
+     0.75,
+     1.05,
+     1.35,
+     1.75
+    ],
+    "env_db": [
+     -48.5,
+     -39.6,
+     -31.4,
+     -24.7,
+     -28.4,
+     -28.6
+    ],
+    "env_note": "The data-portion pattern scales with the tx envelope: power per |x| bin (bin centres env_abs, dB env_db, real July 89_433 runs 21-26). The generator draws the data part with data_db_pre (data_db pre-compensated so that, times the envelope weight, it has the data_db spectrum) and multiplies it by sqrt(10^(env_db/10)) at |tx|, before setting its rms. env_db is the generator's weight after one correction pass (the measured per-|x| power of a synthetic set built with env_db_measured, minus the real, subtracted), since the receive filter and taps smooth the weight across samples; per_b data 0.265 -> 0.253 on the same pass (set rms 5.09 % vs real 4.86 %).",
+    "env_db_measured": [
+     -42.4,
+     -36.5,
+     -29.6,
+     -24.8,
+     -26.8,
+     -27.1
+    ]
    }
   },
   "89_915": {
@@ -93,11 +349,187 @@
     ],
     "regrowth_swing_db_real": 2.01,
     "regrowth_swing_db_model_depth1": 1.84
+   },
+   "broadband": {
+    "pre_rms": 0.025,
+    "data_rms": 0.0076
+   },
+   "inband": {
+    "depth": 0.64
+   }
+  },
+  "89_2400": {
+   "freq_hz": -4.77,
+   "amp": 0.002205,
+   "n_runs": 120,
+   "b_amp": 0.004625,
+   "phase_rad": -2.3572,
+   "phase_sd_rad": 0.9223,
+   "phase_n_runs": 120,
+   "tap_swing": {
+    "lags": [
+     -1,
+     1
+    ],
+    "c": [
+     [
+      0.000193,
+      0.000101
+     ],
+     [
+      0.000147,
+      -0.000222
+     ]
+    ],
+    "b_swing_measured": [
+     0.004511,
+     0.00102
+    ],
+    "n_radios": 24,
+    "depth_scale": 0.97,
+    "runs": [
+     21,
+     25
+    ]
+   },
+   "measurement_2400": "Per-burst fits (generalisation_work/temporal_match.per_burst, every burst aligned at the run's clock line) on 24 radios x runs 21-25 (July): the complex cubic b_j swings at -4.77 Hz on every capture (p10-p90 -4.78..-4.77 Hz), |swing| 0.0046 on |b| 0.013; the data-portion gain step swings 0.22 %, locked to the cubic at +13 deg (circular sd 11 deg over 120 captures). The phasor is the gain step's, recovered through the cubic (phase = arg c_b - median arg(c_b/c_step)); the tap swings are below the per-burst noise and included as the fleet median. depth_scale: round trip through the same estimator on generator output (generalisation_work/pa_mod_2400_roundtrip.py). generalisation_work/pa_mod_2400.py.",
+   "broadband": {
+    "pre_rms": 0.0036,
+    "data_rms": 0.0035
+   },
+   "inband": {
+    "depth": 0.0
+   }
+  },
+  "77_433": {
+   "freq_hz": -2.15,
+   "amp": 0.001097,
+   "n_runs": 120,
+   "b_amp": 0.0,
+   "phase_rad": 0.9217,
+   "phase_sd_rad": 0.4872,
+   "phase_n_runs": 120,
+   "opt_in": true,
+   "measurement_77": "Per-burst fits on 24 radios x runs 21-25 (generalisation_work/pa_mod_2400.py, SG_PM_CFG): the same rate as gain 89 in this band on every capture; gain step 0.11 %. The PA cubic is ~0 at gain 77, but its cubic-shaped and broadband parts swing as at gain 89. Opt-in: used only with --pa-mod-full.",
+   "tap_swing": {
+    "lags": [
+     -1,
+     1
+    ],
+    "c": [
+     [
+      6.8e-05,
+      3.9e-05
+     ],
+     [
+      0.000106,
+      -5.7e-05
+     ]
+    ],
+    "b_swing_measured": [
+     0.00178,
+     -4e-06
+    ],
+    "n_radios": 24,
+    "depth_scale": 0.95,
+    "runs": [
+     21,
+     25
+    ]
+   },
+   "broadband": {
+    "pre_rms": 0.0022,
+    "data_rms": 0.0021
+   }
+  },
+  "77_915": {
+   "freq_hz": -2.39,
+   "amp": 0.001313,
+   "n_runs": 120,
+   "b_amp": 0.0,
+   "phase_rad": -2.53,
+   "phase_sd_rad": 0.5425,
+   "phase_n_runs": 120,
+   "opt_in": true,
+   "measurement_77": "Per-burst fits on 24 radios x runs 21-25 (generalisation_work/pa_mod_2400.py, SG_PM_CFG): the same rate as gain 89 in this band on every capture; gain step 0.13 %. The PA cubic is ~0 at gain 77, but its cubic-shaped and broadband parts swing as at gain 89. Opt-in: used only with --pa-mod-full.",
+   "tap_swing": {
+    "lags": [
+     -1,
+     1
+    ],
+    "c": [
+     [
+      8.2e-05,
+      -1.8e-05
+     ],
+     [
+      6e-06,
+      -0.000237
+     ]
+    ],
+    "b_swing_measured": [
+     0.001895,
+     2e-06
+    ],
+    "n_radios": 24,
+    "depth_scale": 0.98,
+    "runs": [
+     21,
+     25
+    ]
+   },
+   "broadband": {
+    "pre_rms": 0.0023,
+    "data_rms": 0.0021
+   }
+  },
+  "77_2400": {
+   "freq_hz": -4.77,
+   "amp": 0.001834,
+   "n_runs": 120,
+   "b_amp": 0.0,
+   "phase_rad": -1.7931,
+   "phase_sd_rad": 1.0622,
+   "phase_n_runs": 120,
+   "opt_in": true,
+   "measurement_77": "Per-burst fits on 24 radios x runs 21-25 (generalisation_work/pa_mod_2400.py, SG_PM_CFG): the same rate as gain 89 in this band on every capture; gain step 0.18 %. The PA cubic is ~0 at gain 77, but its cubic-shaped and broadband parts swing as at gain 89. Opt-in: used only with --pa-mod-full.",
+   "tap_swing": {
+    "lags": [
+     -1,
+     1
+    ],
+    "c": [
+     [
+      0.000125,
+      3.4e-05
+     ],
+     [
+      -0.000231,
+      -0.000196
+     ]
+    ],
+    "b_swing_measured": [
+     0.003202,
+     0.000133
+    ],
+    "n_radios": 24,
+    "depth_scale": 0.97,
+    "runs": [
+     21,
+     25
+    ]
+   },
+   "broadband": {
+    "pre_rms": 0.0035,
+    "data_rms": 0.0035
    }
   }
  },
  "b_amp_note": "b_amp = median |complex line amplitude| of the per-burst change of the cubic, from the July clean-PA model of each radio (linearised around b0), same runs.",
  "phase_note": "phase_rad / phase_sd_rad: start phase of the modulation at the run's first burst, circular mean / sd over the training runs (analysis_scripts/measure_pa_mod_phase.py); the generator draws it per run",
  "tap_swing_note": "tap_swing: the ISI taps (relative to the main tap) swing with the modulation, taps_j = taps + c * r_j on the data portion, r_j the gain-step phasor; fleet median over the training radios, burst average with the BB60 passband divided out (analysis_scripts/measure_pa_mod_cubic.py fleet)",
- "depth_note": "tap_swing.depth_scale scales the measured swing direction (b_swing_measured, c) so the regrowth of each burst swings over the modulation cycle as much as real (sinusoid amplitude of the 0.75-1.6 MHz regrowth level at freq_hz, real vs generator, July runs 21-25, fleet median; analysis_scripts/measure_pa_mod_depth.py). --old-pa-mod-depth ignores it."
+ "depth_note": "tap_swing.depth_scale scales the measured swing direction (b_swing_measured, c) so the regrowth of each burst swings over the modulation cycle as much as real (sinusoid amplitude of the 0.75-1.6 MHz regrowth level at freq_hz, real vs generator, July runs 21-25, fleet median; analysis_scripts/measure_pa_mod_depth.py). --old-pa-mod-depth ignores it.",
+ "broadband_note": "broadband: the part of the modulation swing that is not cubic (~75 % of its energy at 433 and 2400 MHz, ~60 % at 915). It is the burst times a fixed broadband pattern that rotates with the modulation, y_j = x (1 + m[n] r_j): zero in the null tail, the same level re the signal in the preamble, the data and its quiet stretches, flat across the receiver band; ~25-30 % of m is common to every run and radio (fixed in burst time), the rest differs per run. The generator (--pa-mod-broadband) uses white m per run at pre_rms / data_rms, set by round trip so the swing waveform measured on its output matches real (generalisation_work/width_swing.py, swing_pattern.py).",
+ "inband_note": "inband: an extra cubic swing in the measured direction (tap_swing.b_swing_measured) at its own depth, band-limited by the SRRC pulse's spectrum before it is added, so it moves the symbols without changing the regrowth (--pa-mod-full). The cubic swing's depth_scale matches the regrowth swing; on real captures the modulation moves the in-band symbols more than a cubic of that size does, which shows as the windowed magnitude histogram breathing over the cycle. depth is set so that breathing matches real (generalisation_work/width_drive.py).",
+ "per_b_note": "per_b (89_433 only): the modulation's gain step and broadband levels per unit |b|, the radio's own PA cubic. On real captures they are proportional to |b| across the 24 radios (gain step corr +0.92, R2 0.83 through the origin; broadband +0.94), the radios differ by ~4 %, and that strength identifies a radio in a later capture session (generalisation_work/feature_carry.py, session_features.py). The constants are the fleet values over the fleet's median |b| (0.183), so a radio at the median gets the fleet value; the generator needs only the radio's own b. Not used at 915 (R2 0.12) or 2400 (R2 0.00). --fleet-pa-mod-size = the fleet value for every radio."
 }

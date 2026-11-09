@@ -48,6 +48,15 @@ python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 2 --bursts 6 --ou
 | `--random-pa-mod-phase` | Previous gain-89 PA modulation: a uniform random start phase per run. |
 | `--old-pa-mod-swing` | Previous gain-89 PA modulation: only the PA cubic swings, the ISI taps stay fixed. |
 | `--old-pa-mod-depth` | Previous gain-89 PA modulation depth: the swing at the size of its cubic and tap projection. |
+| `--no-pa-mod-2400` | Previous 89_2400: no PA modulation. |
+| `--fleet-pa-mod-size` | Previous 89_433 PA modulation strength: the fleet's, the same for every radio. |
+| `--pa-mod-full` | Opt-in. The full measured PA modulation: adds an in-band-only cubic swing and a broadband part at gain 89, and the modulation at gain 77 (block 5). |
+| `--pa-mod-shaped` | Opt-in (89_433). `--pa-mod-full` with the broadband part drawn with its measured spectrum and envelope dependence (block 5). |
+| `--pa-quintic` | Opt-in (89_433). Each radio's measured quintic term on top of the cubic (block 4). |
+| `--pa-77` | Opt-in (gain 77). Each radio's small measured cubic in place of 0 (block 4). |
+| `--pn-far` | Opt-in (2400 MHz). Phase noise from 0.5 to 1.5 MHz, above the curve's end (block 3). |
+| `--leak-cal` | Opt-in. Leakage injected so the null-tail tone reads as on real captures (block 9). |
+| `--rx-tail-fir` | Opt-in. Receiver noise shaped to the real null-tail spectrum; the signal keeps its filter (block 15). |
 | `--per-radio-transient` | Previous burst transient level: each radio's own, fixed. |
 | `--per-radio-pn` | Previous phase-noise curve: each radio's own. |
 | `--per-burst-pn` | Previous phase-noise model: an independent draw per burst. |
@@ -57,6 +66,19 @@ python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 2 --bursts 6 --ou
 | `--old-leakage` | Previous TX LO leakage and carrier offset. |
 
 The opt-out flags reproduce earlier output bit for bit; [`CHANGELOG.md`](CHANGELOG.md) says which flag goes with which version.
+
+### Closest match to the real captures
+
+The opt-in flags close the per-radio gaps between generated and real radios, measured with the same burst features on both (spectral regrowth, tail tone, PA cubic, amplitude and phase scatter). Per config:
+
+| Config | Flags |
+| :--- | :--- |
+| 89_433 | `--pa-quintic --pa-mod-full --pa-mod-shaped --leak-cal --rx-tail-fir` |
+| 89_2400 | `--per-radio-pn --pn-far --leak-cal --rx-tail-fir` |
+| 77_433 | `--pa-77 --leak-cal --rx-tail-fir` |
+| 77_2400 | `--pa-77 --per-radio-pn --pn-far --leak-cal --rx-tail-fir` |
+
+With these, generated radios keep the real radios' order (r 0.95–1.00 for the PA cubic and the regrowth). At 89_433 the regrowth gap drops from −1.15 dB to −0.12 dB and the amplitude scatter gap from −2.3 % to −0.1 %. At 89_2400 the regrowth order goes from r 0.37 to 1.00. The tail tone gap goes from −0.29 dB (433) and −0.69 dB (2400) to under 0.1 dB.
 
 ### Fingerprint-only variation (default)
 
@@ -86,7 +108,7 @@ out/77_433/
 
 ## Signal chain
 
-<p align="center"><img src="figures/signal_chain.png" width="520" alt="Signal chain: transmit path (phase noise, PA, ISI, burst transient, IQ imbalance, TX leakage) then receive path (CFO, RX DC, sampling clock, AWGN, BB60 filter, ADC floor)"></p>
+<p align="center"><img src="figures/signal_chain.png" width="520" alt="Signal chain: transmit path (burst transient, phase noise, PA, PA modulation, ISI, band ripple, IQ imbalance, TX leakage) then receive path (CFO, RX DC, sampling clock, AWGN, BB60 filter, post-filter floor)"></p>
 
 Fitted blocks are held fixed per radio; measured blocks are redrawn each run; constant blocks belong to the receiver. The figure shows the per-radio spec (`--per-radio-nuisance`); by default the ISI taps, IQ imbalance, receiver DC, SNR, transient level and phase-noise curve come from the fleet instead (see Quickstart). Not drawn: the gain-89 PA modulation (inside the PA), the measured preamble transient (inside the burst transient), the leakage tone's small offset from the CFO, and the receiver spur (`--rx-spur`).
 
@@ -96,19 +118,19 @@ In the order the generator applies them. The signal is rescaled to unit power ov
 
 1. **Burst.** 100 preamble symbols (the same in every burst), 1000 QPSK data symbols (drawn per run) and 200 null symbols, shaped by a square-root raised-cosine pulse (β = 0.35, 10-symbol span) at 5 samples per symbol, 5 Msps.
 2. **Burst transient.** `x·g(t)` with `g(t) = 1 + L·(s₁t + s₂t² + s₃t³)`, `t` = sample index / burst length. `s₁..s₃` are complex and shared by the fleet, scaled to 1° rms phase over the data portion; `L` is the level in degrees, drawn per run. Over the preamble the measured fleet phase profile replaces the cubic.
-3. **Phase noise.** `x·exp(jφ(t))`. `φ` is one Gaussian process per run with spectrum `S_φ(f)` given at 19 frequencies from 1.5 Hz to 500 kHz (log-log interpolation), so the bursts of a run share the slow wander. One curve per config, the fleet's median.
-4. **PA.** `y = u + b·u·|u|²`, `b` complex and per radio: `Re b < 0` is compression, `Im b` is AM/PM. Used at gain 89; at gain 77 the fit does not support it and `b = 0`.
-5. **Gain-89 PA modulation** (433 and 915 MHz). A phasor `r_j = exp(j(2π·f_m·t_j + φ₀))` per burst, `t_j` the burst's start time, `f_m` = −2.15 Hz (433 MHz) or −2.39 Hz (915 MHz), `φ₀` drawn per run around the measured start phase. On the data portion of burst `j`: the cubic becomes `b + d·β·r_j`, the ISI taps `c + d·γ·r_j`, and the gain `1 + a·r_j`. `a`, `β`, `γ` and the depth `d` are measured and shared by the fleet.
+3. **Phase noise.** `x·exp(jφ(t))`. `φ` is one Gaussian process per run with spectrum `S_φ(f)` given at 19 frequencies from 1.5 Hz to 500 kHz (log-log interpolation), so the bursts of a run share the slow wander. One curve per config, the fleet's median. The curve is drawn at the symbol rate, so it carries nothing above 500 kHz. `--pn-far` adds a flat level from 0.5 to 1.5 MHz, drawn per burst at the sample rate: about −111 dB(rad²/Hz), and about −101 dB for 30BF779, 30BF795 and 30BF7BE (each radio's own with `--per-radio-pn`, else the fleet median).
+4. **PA.** `y = u + b·u·|u|²`, `b` complex and per radio: `Re b < 0` is compression, `Im b` is AM/PM. Used at gain 89; at gain 77 the fit does not support it and `b = 0`. `--pa-77` uses each radio's small measured cubic at gain 77 instead; it differs per radio and carries to later sessions. `--pa-quintic` (89_433) adds `b₅·u·|u|⁴` per radio, with the cubic moved to the joint fit.
+5. **Gain-89 PA modulation.** A phasor `r_j = exp(j(2π·f_m·t_j + φ₀))` per burst, `t_j` the burst's start time, `f_m` = −2.15 Hz (433 MHz), −2.39 Hz (915 MHz) or −4.77 Hz (2400 MHz), `φ₀` drawn per run around the measured start phase. On the data portion of burst `j`: the cubic becomes `b + d·β·r_j`, the ISI taps `c + d·γ·r_j`, and the gain `1 + a·r_j`. `a`, `β`, `γ` and the depth `d` are measured and shared by the fleet. At 433 MHz the gain step is per radio: `a = k·|b|`, with `k` a fleet constant per unit of the radio's own cubic. On real captures the modulation is proportionally stronger on radios with a more compressed PA, and its strength identifies a radio in a later capture session. On real captures only about 25 % (40 % at 915 MHz) of the swing has the cubic's shape. `--pa-mod-full` adds the rest. First, the cubic swing again at depth `e`, filtered to the signal band (the SRRC spectrum), so the symbols swing as much as real without changing the regrowth. Second, a broadband part: the whole burst times `(1 + m[n]·r_j)`, with `m` a white pattern drawn once per run at a measured rms on the preamble and on the data. The same modulation is present at gain 77, at the band's rate, about 0.1-0.2 % in gain. `--pa-mod-full` also turns it on there (gain step, cubic and tap swing, broadband part). `--pa-mod-shaped` (89_433) replaces the white broadband pattern with the one measured on real captures: an additive pattern `e[n]·r_j`, drawn once per run, that peaks at the band edges (±0.7 MHz), is gone by ±1.8 MHz and scales with the signal envelope. Its rms is 0.254·|b| on the data and 0.387·|b| on the preamble.
 6. **ISI (linear response after the PA).** `y[n] = w[n] + Σ c_d·w[n − 5d]` over `d = −1, +1` symbols, with `c_d = A_d·exp(j2π·d·Δf·T)`, `T` = 1 µs. `A_d` is the fleet response (two complex taps per config); `Δf` is `isi_shift_khz`, drawn per run.
 7. **Band ripple.** Convolution with a 301-tap complex FIR, one per config, shared by the fleet.
 8. **IQ imbalance.** `I′ = g_I·I`, `Q′ = g_Q·(I·sin φ + Q·cos φ)`, with `g_I = 10^(a/40)`, `g_Q = 10^(−a/40)`, then rescaled to the same power. `a` is `iq_amp_db` and `φ` is `iq_phase_deg`, both drawn per run from the fleet.
-9. **TX LO leakage.** `+ 10^(ℓ/20)·exp(j(θ + 2π·f_o·t))`, added before the carrier offset, so the tone sits `f_o` from it. `ℓ` (dBc) is per radio and drawn per run; `f_o` is a fleet constant per band (−0.54, −0.60, −1.19 Hz); `θ` is uniform per run.
+9. **TX LO leakage.** `+ 10^(ℓ/20)·exp(j(θ + 2π·f_o·t))`, added before the carrier offset, so the tone sits `f_o` from it. `ℓ` (dBc) is per radio and drawn per run; `f_o` is a fleet constant per band (−0.54, −0.60, −1.19 Hz); `θ` is uniform per run. On real captures the null-tail tone reads 0.2–0.7 dB above the table level, plus a fixed part near −72 dBc (−59 dBc at 77_2400). `--leak-cal` injects that level, so the tone reads as on real captures.
 10. **Carrier offset.** `×exp(j(2π·ε·f_c·t + φ))`, phase continuous across the bursts of a run. `ε` (ppm) is per radio and drawn per run.
 11. **Receiver DC.** `+ D·exp(jθ)`, `D` relative to the data-portion rms, drawn per run from the fleet.
 12. **Sampling clock.** Burst `j` is delayed by `τ₀ − ε_c·10⁻⁶·6525·j` samples (6525 = burst spacing). `ε_c` is the clock offset in ppm, tied to the carrier offset; `τ₀` is uniform in ±0.5 sample. The whole-sample part moves the burst, the rest is a 25-tap fractional-delay filter.
 13. **Noise.** Complex white Gaussian noise. `snr_db` is the data-portion power over the null-tail power (noise, leakage and DC together) after the receive filter, drawn per run.
 14. **Receiver spur** (`--rx-spur` only). `×exp(jψ(n))`, `ψ(n) = Σ a_h·sin(2π·h·n/1168 + θ_h)` over `h = 1, 2`, `n` counted from the start of the capture (4.28 kHz and its second harmonic).
-15. **Receive filter.** The measured BB60C anti-alias FIR, applied once over the whole capture.
+15. **Receive filter.** The measured BB60C anti-alias FIR, applied once over the whole capture. Through it the noise sits 0.9 dB high at 0.8–1.0 MHz and cuts off about 0.15 MHz later than on real null tails. With `--rx-tail-fir` the noise goes through a filter fitted to the real null-tail spectrum instead: flat to 1.7 MHz, then −1.7 dB at 1.80 MHz, −8.4 dB at 1.90 MHz, −24.8 dB at 2.00 MHz and −63 dB at 2.10 MHz. The signal keeps the measured FIR, since the fitted blocks were measured through it.
 16. **Post-filter floor.** White noise 45 dB below the in-band noise, present only while a burst is being transmitted.
 
 | Data file | What it sets |
@@ -118,10 +140,15 @@ In the order the generator applies them. The signal is rescaled to unit power ov
 | `data/srrc_ripple_per_config.json` | Common-mode band ripple, one FIR per config. |
 | `data/pn_curves.json` | Phase noise: one curve per radio/config (1.5 Hz–500 kHz), drawn as one process per run. By default every radio uses the fleet's median curve. |
 | `data/srrc_preamble_transient.json` | Measured burst transient over the preamble, per config. |
-| `data/pa_gain_mod.json` | Gain-89 PA modulation, fleet-wide. |
+| `data/pa_gain_mod.json` | Gain-89 PA modulation, fleet-wide, with the measured broadband shape for `--pa-mod-shaped`. |
 | `data/lo_leakage.json` | TX LO leakage level and precise carrier offset, per run. |
 | `data/rx_spur.json` | Receiver phase spur, used only with `--rx-spur`. |
 | `data/bb60_rx_fir_5msps_n10.npy` | Measured BB60C anti-alias response. |
+| `data/bb60_rx_fir_tail_5msps.npy` | Receiver noise filter fitted to the real null-tail spectrum, used only with `--rx-tail-fir`. |
+| `data/pa_quintic.json` | Per-radio quintic at 89_433 and the cubic shift of the joint fit, used only with `--pa-quintic`. |
+| `data/pa_77.json` | Per-radio cubic at gain 77, used only with `--pa-77`. |
+| `data/pn_far.json` | Phase-noise level from 0.5 to 1.5 MHz per radio at 2400 MHz, used only with `--pn-far`. |
+| `data/leak_tail_cal.json` | Leakage gain and fixed tone part per config, used only with `--leak-cal`. |
 | `data/repeat_log.json`, `data/fitted_blocks_30BF779_89_433.npz` | Data for the cross-session and fidelity figures. |
 
 Each fitted file records the measurements it came from and how. `rx_spur.py` estimates, removes or adds the receiver spur on any capture.
@@ -139,7 +166,7 @@ Real-valued numbers, default settings.
 | Clock offset from the carrier offset | 1 |
 | TX LO leakage: centre, spread, bounds | 4 (8 where a two-state mixture is used) |
 
-The shipped data has 144 radio/config profiles (24 radios), so about 1,300 per-radio numbers. `--per-radio-pn`, `--per-radio-transient` and `--per-radio-nuisance` add each radio's own phase-noise curve (19), transient level (1) and ISI shift (1).
+The shipped data has 144 radio/config profiles (24 radios), so about 1,300 per-radio numbers. `--per-radio-pn`, `--per-radio-transient` and `--per-radio-nuisance` add each radio's own phase-noise curve (19), transient level (1) and ISI shift (1). `--pa-quintic` and `--pa-77` add a complex PA term per radio (2), and `--pn-far` a phase-noise level (1).
 
 **Shared by all radios, per config:**
 
@@ -150,7 +177,7 @@ The shipped data has 144 radio/config profiles (24 radios), so about 1,300 per-r
 | Burst-transient shape (complex cubic), and the level's mean and spread | 6 + 2 |
 | Post-PA response: two fixed taps at ±1 symbol, slid in frequency by `isi_shift_khz` | 4 |
 | Preamble transient profile | 10 |
-| Gain-89 PA modulation (433 and 915 MHz) | 11 (rate, gain step, complex cubic swing, two complex tap swings, swing depth, start phase and its spread) |
+| Gain-89 PA modulation | 11 (rate, gain step, complex cubic swing, two complex tap swings, swing depth, start phase and its spread); 3 more with `--pa-mod-full` (in-band depth, broadband rms on the preamble and on the data) |
 | Leakage tone offset from the carrier | 1 per band |
 | Fleet pools: IQ imbalance, receiver DC | 3 × 101 quantiles |
 | SNR range, carrier drift, ISI shift spread | 4 |
@@ -196,9 +223,12 @@ Each parameter in the variation spec has a `kind`:
 
 ## Known limitations
 
-- **Bursts are slightly too clean.** The burst-to-burst deviation is 0.5–1 dB below real at gain 77 and 1–2.5 dB at gain 89, and the gain-89 AM/AM droop is off by 0.2–0.35 dB. Within a run the per-symbol spread is about 8–9 % narrower than real throughout the gain-89 modulation cycle. The default's wider SNR range masks the burst-to-burst part.
+- **Bursts are slightly too clean.** The burst-to-burst deviation is 0.5–1 dB below real at gain 77 and 1–2.5 dB at gain 89, and the gain-89 AM/AM droop is off by 0.2–0.35 dB. Within a run the per-symbol spread is about 8–9 % narrower than real throughout the gain-89 modulation cycle. The default's wider SNR range masks the burst-to-burst part. At 89_433, `--pa-mod-shaped --pa-quintic` closes the amplitude scatter gap (−0.1 %); the phase scatter stays about 0.3° high.
+- **The 89_433 cubic reads 0.0056 low.** With the closest-match flags, every radio's cubic reads about 1 radio sd below real in the burst features. Scaling `b` by 1.025 removes that, and the regrowth then reads 0.2 dB high.
 - **In-burst frequency pull is not modelled.** While transmitting data, real radios sit about 7 ppb below their long-term frequency.
-- **Phase noise above ~200 kHz** is below the thermal noise at 2400 MHz and on some 89_433 radios, so there the curve is set by the total in-burst variance and a no-rise constraint.
+- **Phase noise above ~200 kHz** is below the thermal noise at 2400 MHz and on some 89_433 radios, so there the curve is set by the total in-burst variance and a no-rise constraint. Above 500 kHz the curve carries nothing; `--pn-far` adds the measured level at 2400 MHz.
+- **Session-to-session change is not modelled.** Every profile comes from each radio's first capture session. Real radios drift between sessions (carrier offset, leakage, PA), and the carrier offset shift is shared across bands.
+- **The leakage phase is random per run.** On real captures it is a fixed value per radio.
 - **A few profiles carry wideband tangential noise that is not LO phase noise** (30BF7C1/89_433, and milder 30ECB71/89_915); one curve reproduces 0.82–0.90× of it.
 - **ISI is three fixed taps**, so amplitude states are slightly sharper than on real hardware.
 - **Two-state leakage at gain 89** is fitted as a mixture; its mechanism is unresolved.
