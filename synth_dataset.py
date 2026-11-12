@@ -56,7 +56,10 @@ RX_STOP_DB = 80.0
 # response (the receiver's quiet-region PSD), realised as a 601-tap zero-phase
 # FIR and applied once. The elliptic keeps the flat ~-75 dB stopband shelf the
 # real receiver shows; zero phase adds no in-band distortion the ISI taps would
-# have to explain. Fit: rms 1.97 dB across bands.
+# have to explain. Fit: rms 1.97 dB across bands. Its passband rise (+0.42 dB at
+# 500 kHz) is the elliptic's 1 dB equal ripple: real null-tail noise is flat
+# there. Used for the signal only by data fitted with the passband divided out
+# ("_bb60_equalised") or with --bb60-passband; the shipped data use RX_FIR_TAIL.
 RX_FIR = np.load(DATA / "bb60_rx_fir_5msps_n10.npy")
 
 
@@ -64,8 +67,10 @@ def _flat_passband(h, fs=5e6, f_flat=0.9e6, nfft=1 << 16):
     """The filter with its passband magnitude divided out up to f_flat (held
     beyond), so the stopband is unchanged.
 
-    For fits that already contain the BB60 passband (+0.42 dB at 500 kHz):
-    applying the full filter on top would count it twice. Same definition as
+    For fits that already contain the filter's passband rise (+0.42 dB at 500
+    kHz, the elliptic's own ripple): applying the full filter on top would count
+    it twice. Beyond f_flat it keeps the elliptic's ripple (-0.9 dB at 1.3-1.5
+    MHz), which the real regrowth does not show. Same definition as
     analysis_scripts/bb60_eq.py."""
     c = (len(h) - 1) // 2
     H = np.fft.fft(np.roll(np.r_[h, np.zeros(nfft - len(h))], -c))
@@ -81,8 +86,8 @@ RX_FIR_FLAT = _flat_passband(RX_FIR)
 # noise spectrum of the July captures (flat to 1.7 MHz, -1.7 dB at 1.80, -8.4 at 1.90, -24.8 at 2.00,
 # -63 at 2.10 MHz; the four gain-89 / gain-77 configs agree within 0.3 dB), RX_FIR's stopband beyond
 # 2.15 MHz. Through RX_FIR the noise sits 0.9 dB high at 0.8-1.0 MHz and cuts off ~0.15 MHz late
-# against the real tails. The signal keeps RX_FIR (or its flat version): the linear fits were made
-# with its passband in the signal path, and the real noise does not show that passband.
+# against the real tails. The signal goes through whichever filter the ripple file says its fits
+# were made with ("_fit_rx": "tail" -> this one, signal and noise alike).
 RX_FIR_TAIL = (np.load(DATA / "bb60_rx_fir_tail_5msps.npy")
                if (DATA / "bb60_rx_fir_tail_5msps.npy").exists() else None)
 # Additive Gaussian floor after the filter, dB relative to the in-band noise.
@@ -137,6 +142,15 @@ def _load_versioned(path, fmt, key="format_version", why=""):
         raise SystemExit(f"{path.name}: format_version is {d.get(key)!r}, this generator "
                          f"expects {fmt}.{(' ' + why) if why else ''}")
     return d
+
+
+def _opt_in_json(name, flag):
+    """An opt-in's data file. A missing file raises: a silent fallback would leave the
+    flag doing nothing."""
+    path = DATA / name
+    if not path.exists():
+        raise SystemExit(f"{flag}: data/{name} is missing (data folder {DATA})")
+    return json.loads(path.read_text())
 
 
 SHAPE_FILE = Path(_os_sh.environ.get("SG_SHAPE_FILE",
@@ -568,6 +582,14 @@ def draw(spec, centre, rng, state=None):
     elif kind == "gauss":
         # optional "mu": an absolute centre (e.g. a fleet mean) instead of the profile value
         v = spec.get("mu", centre) + rng.normal(0.0, spec["sd"])
+    elif kind == "gauss_u":
+        # Gaussian from one uniform draw (inverse CDF): it takes the same one word of the
+        # stream as "uniform", so swapping one for the other leaves every later draw alone.
+        # "wrap": an angle, returned in [0, 2pi)
+        from scipy.special import ndtri
+        v = spec.get("mu", centre) + spec["sd"] * float(ndtri(min(max(rng.uniform(), 1e-12), 1 - 1e-12)))
+        if spec.get("wrap"):
+            v = float(np.mod(v, 2 * np.pi))
     elif kind == "ar1":
         phi, sd = spec.get("phi", 0.0), spec["sd"]
         if state is None:
@@ -661,7 +683,8 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
                      old_pa_mod_swing=False, old_pa_mod_depth=False, per_radio_transient=False,
                      per_radio_pn=False, no_pa_mod_2400=False, pa_mod_full=False,
                      fleet_pa_mod_size=False, pa_quintic=False, pa_mod_shaped=False,
-                     pn_far=False, leak_cal=False, pa_77=False, rx_tail_fir=False):
+                     pn_far=False, leak_cal=False, pa_77=False, rx_tail_fir=False,
+                     leak_phase=False):
     """Device profile + variation spec for one radio/config.
 
     Run-level values come from the characterisation log, waveform-level fits
@@ -799,16 +822,16 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     # holds the cubic that makes the burst-feature fit read as on the radio's real July runs
     # (real mean less what the twins read with b = 0). Off: gated to 0, as before.
     if pa_77 and _pak == "cubic" and cfg_dir.startswith("77_"):
-        _w = json.loads((DATA / "pa_77.json").read_text())["b"].get(f"{radio}/{cfg_dir}")
+        _w = _opt_in_json("pa_77.json", "--pa-77")["b"].get(f"{radio}/{cfg_dir}")
         if _w is None:
             print(f"  PA: no gain-77 cubic for {radio}/{cfg_dir} in pa_77.json -- b = 0")
         else:
             _bre, _bim = float(_w[0]), float(_w[1])
-    # Per-radio quintic (--pa-quintic, 89_433): u + b u|u|^2 + b5 u|u|^4, the cubic shifted by
+    # Per-radio quintic (--pa-quintic, 89_433 and 89_915): u + b u|u|^2 + b5 u|u|^4, the cubic shifted by
     # how much a joint cubic + quintic fit moves it (pa_quintic.json). Off: b5 = 0, as before.
     _b5, _bshift = 0j, 0j
     if pa_quintic and _pak == "cubic" and (_bre or _bim):
-        _q = json.loads((DATA / "pa_quintic.json").read_text()).get(f"{radio}/{cfg_dir}")
+        _q = _opt_in_json("pa_quintic.json", "--pa-quintic").get(f"{radio}/{cfg_dir}")
         if _q is None:
             print(f"  PA: no quintic for {radio}/{cfg_dir} in pa_quintic.json -- cubic only")
         else:
@@ -855,12 +878,14 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     # 0.5-1.5 MHz, sized from the real burst-to-burst phase residual at 0.75-1.6 MHz; the fleet
     # median unless the curve is per radio too (--per-radio-pn)
     _pn_far_db = None
-    if pn_far and (DATA / "pn_far.json").exists():
-        _far = json.loads((DATA / "pn_far.json").read_text()).get("levels_db", {})
+    if pn_far:
+        _far = _opt_in_json("pn_far.json", "--pn-far").get("levels_db", {})
         _lvls = [v for k, v in _far.items() if k.endswith(f"/{cfg_dir}") and v is not None]
         if _lvls:
             _pn_far_db = (_far.get(f"{radio}/{cfg_dir}") if (per_radio_pn or not fingerprint_only)
                           else float(np.median(_lvls)))
+        else:
+            print(f"  PN FAR: no levels for {cfg_dir} in pn_far.json -- none added")
     _rx_spur = _rx_spur_params(cfg_dir)
     _pa_mod = _pa_mod_params(cfg_dir)
     pa_mod_full = pa_mod_full or pa_mod_shaped        # the shaped broadband part is a variant of the full model
@@ -938,8 +963,8 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
         "pn_curve_fitted": _curve_fitted,      # the radio's own curve, when the fleet curve is in use
         "pn_continuous": bool(continuous_pn),
         "pn_far_db": _pn_far_db,
-        "leak_tail_cal": ((json.loads((DATA / "leak_tail_cal.json").read_text()).get("configs", {}).get(cfg_dir))
-                          if leak_cal and (DATA / "leak_tail_cal.json").exists() else None),
+        "leak_tail_cal": (_opt_in_json("leak_tail_cal.json", "--leak-cal").get("configs", {}).get(cfg_dir)
+                          if leak_cal else None),
         # receiver spur: loaded so --dry-run shows it, applied only if enabled
         "rx_spur": _rx_spur,
         "rx_spur_enabled": bool(rx_spur),
@@ -1000,12 +1025,23 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     # with its passband divided out (the ripple file records it), else the
     # flat-passband version so the passband the fits absorbed is not applied
     # twice (_flat_passband). --bb60-passband = the measured filter regardless.
+    # A ripple file with "_fit_rx": "tail" was fitted with RX_FIR_TAIL as the
+    # receive filter, so the signal goes through RX_FIR_TAIL.
     _rd = _load_versioned(RIPPLE_FILE, RIPPLE_FORMAT, key="_format_version") or {}
-    prof["rx_fir"] = ("measured" if (bb60_passband or _rd.get("_bb60_equalised"))
-                      else "flat-passband")
+    if bb60_passband or _rd.get("_bb60_equalised"):
+        prof["rx_fir"] = "measured"
+    elif _rd.get("_fit_rx") == "tail":
+        if RX_FIR_TAIL is None:
+            raise SystemExit("the ripple file was fitted with the null-tail receive filter, "
+                             "and data/bb60_rx_fir_tail_5msps.npy is missing")
+        prof["rx_fir"] = "tail"
+    else:
+        prof["rx_fir"] = "flat-passband"
     if rx_tail_fir and RX_FIR_TAIL is None:
         raise SystemExit("--rx-tail-fir: data/bb60_rx_fir_tail_5msps.npy is missing")
     prof["rx_noise_fir"] = "tail" if rx_tail_fir else None
+    if leak_cal and prof["leak_tail_cal"] is None:
+        print(f"  LEAK CAL: no entry for {cfg_dir} in leak_tail_cal.json -- the table's level")
 
     var = {k: dict(v) for k, v in DEFAULT_VARIATION.items()}
     if _ts is not None:
@@ -1034,6 +1070,15 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
                                   lo=float(lk.min()), hi=float(lk.max()))
     # sd ready in case clock_mismatch_ppm is switched to its own spec
     var["clock_mismatch_ppm"].setdefault("sd", float(clk_ppm.std()))
+    # --leak-phase: the leakage angle relative to the signal is fixed per radio on real captures
+    # (leak_phase.json: the radio's centre and run-to-run spread); off = uniform per run
+    if leak_phase:
+        _lp = _opt_in_json("leak_phase.json", "--leak-phase").get("configs", {}).get(cfg_dir, {}).get(radio)
+        if _lp is None:
+            print(f"  LEAK PHASE: no entry for {radio}/{cfg_dir} in leak_phase.json -- uniform per run")
+        else:
+            prof["leak_phase_rad"] = float(_lp[0])
+            var["leak_phase_rad"] = {"kind": "gauss_u", "sd": float(_lp[1]), "wrap": True}
     if fingerprint_only:
         _src = ("pa_clean" if pa_clean else "ripple_fit" if _rip is not None
                 else "hammerstein" if _hamm else None)
@@ -1419,6 +1464,9 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     if prof.get("rx_fir") == "flat-passband":
         _rx_fir = RX_FIR_FLAT
         _RX_RETAIN = float(np.sum(RX_FIR_FLAT ** 2))
+    elif prof.get("rx_fir") == "tail":
+        _rx_fir = RX_FIR_TAIL
+        _RX_RETAIN = float(np.sum(RX_FIR_TAIL ** 2))
 
     rx = np.zeros(n_bursts * BURST_SPACING, dtype=np.complex64)
     # --rx-tail-fir: the AWGN kept apart and filtered on its own (tail-shaped filter)
@@ -1540,12 +1588,14 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         b = add_awgn_snr(b, -10 * np.log10(max(eff, tot * 1e-3))
                          + 10 * np.log10(ratio), db=True, rng=rng)
         pos = j * BURST_SPACING + shift
+        # a fast clock can push the last burst past the capture's end: keep what fits
+        n = min(BURST_LEN, rx.size - pos)
         if _rxn is not None:
-            _rxn[pos:pos + BURST_LEN] = (b - _b0).astype(np.complex64)
+            _rxn[pos:pos + n] = (b - _b0)[:n].astype(np.complex64)
             b = _b0
-        rx[pos:pos + BURST_LEN] = b.astype(np.complex64)
-        gate[pos:pos + BURST_LEN] = np.sqrt(
-            _e / max(float(np.mean(_e[DATA_START:DATA_END])), 1e-30))
+        rx[pos:pos + n] = b[:n].astype(np.complex64)
+        gate[pos:pos + n] = np.sqrt(
+            _e[:n] / max(float(np.mean(_e[DATA_START:DATA_END])), 1e-30))
 
     # Receiver: the spur (opt-in) acts on everything reaching the receiver,
     # indexed from the capture start; then the receive filter, once over the
@@ -1637,7 +1687,7 @@ def describe(prof, var):
         f", fc {prof['fc_hz']/1e6:.2f} MHz)")
     print(f"  {'parameter':<18}{'value':>14}   variation")
     for k in ["ref_ppm", "clock_mismatch_ppm", "iq_amp_db", "iq_phase_deg",
-              "snr_db", "lo_leak_dbc", "cp0_samp", "phi0_rad", "rx_dc_frac",
+              "snr_db", "lo_leak_dbc", "leak_phase_rad", "cp0_samp", "phi0_rad", "rx_dc_frac",
               "pa_b_re", "pa_b_im", "pn_level_db", "pn_radial_pct"]:
         s = var.get(k, {"kind": "fixed"})
         # if/elif, not a dict of f-strings: those would all be evaluated (and
@@ -1649,6 +1699,8 @@ def describe(prof, var):
             d = "derived from ref_ppm (shared reference)"
         elif _k == "gauss":
             d = f"Gaussian sd={s.get('sd', 0):.5g}"
+        elif _k == "gauss_u":
+            d = f"Gaussian sd={s.get('sd', 0):.5g}" + (" (wrapped to [0, 2pi))" if s.get("wrap") else "")
         elif _k == "uniform":
             d = f"Uniform [{s.get('lo', 0):.4g}, {s.get('hi', 0):.4g}]"
         elif _k == "ar1":
@@ -1762,8 +1814,10 @@ def describe(prof, var):
         print(f"  {'pa coefficients':<18}{'':>14}   ripple_fit (joint least squares)"
               f" -- --no-pa-clean, or no pa_clean block")
     print(f"  {'rx filter':<18}{'':>14}   BB60 anti-alias, "
-          + ("measured response" if prof.get("rx_fir", "measured") == "measured"
-             else "passband flattened (the fits already contain the measured passband)")
+          + {"measured": "measured response",
+             "tail": "real null-tail spectrum (flat to 1.7 MHz)"}.get(
+                prof.get("rx_fir", "measured"),
+                "passband flattened (the fits already contain the measured passband)")
           + ("; the noise through the real null-tail spectrum (--rx-tail-fir)"
              if prof.get("rx_noise_fir") == "tail" else ""))
     if prof.get("rx_spur"):
@@ -1887,7 +1941,7 @@ def main(argv=None):
                          "every radio. Default since 2026-10-26 at 89_433: proportional to the "
                          "radio's own |b| (pa_gain_mod.json 'per_b')")
     ap.add_argument("--pa-quintic", action="store_true",
-                    help="EXPERIMENTAL (89_433): add each radio's measured quintic, u + b u|u|^2 + b5 u|u|^4 "
+                    help="EXPERIMENTAL (89_433, 89_915): add each radio's measured quintic, u + b u|u|^2 + b5 u|u|^4 "
                          "(pa_quintic.json). Off = the cubic alone, as before")
     ap.add_argument("--pa-mod-shaped", action="store_true",
                     help="EXPERIMENTAL (89_433): --pa-mod-full with its broadband part drawn with the "
@@ -1902,7 +1956,11 @@ def main(argv=None):
                          "sized so the burst-feature fit reads as on real July). Off = gated to 0, as before")
     ap.add_argument("--rx-tail-fir", action="store_true",
                     help="EXPERIMENTAL: the receiver noise filtered to the real null-tail noise spectrum "
-                         "(data/bb60_rx_fir_tail_5msps.npy); the signal keeps its filter. Off = as before")
+                         "(data/bb60_rx_fir_tail_5msps.npy); the signal keeps its filter. Off = as before. "
+                         "The shipped data (2026-11-11) put signal and noise through it already")
+    ap.add_argument("--leak-phase", action="store_true",
+                    help="EXPERIMENTAL: the leakage angle relative to the signal drawn around the radio's "
+                         "measured value (leak_phase.json). Off = uniform per run, as before")
     ap.add_argument("--leak-cal", action="store_true",
                     help="EXPERIMENTAL: inject the leakage so the null-tail tone reads as on real captures "
                          "(leak_tail_cal.json: a per-band gain and a fixed coherent part). Off = the table's level")
@@ -1916,7 +1974,8 @@ def main(argv=None):
                     help="the PREVIOUS receive filter: the measured BB60 response including its "
                          "passband rise, on fits that already contain it. Default since "
                          "2026-10-04: its flat-passband version on such fits, the measured one "
-                         "on fits made with the passband divided out")
+                         "on fits made with the passband divided out, and the null-tail filter "
+                         "on fits made with it (the shipped data since 2026-11-11)")
     ap.add_argument("--raw-taps", action="store_true",
                     help="the PREVIOUS post-PA linear block: each radio's own two fitted "
                          "taps (and, fingerprint-only, one of the fleet's tap sets per run). "
@@ -1949,7 +2008,7 @@ def main(argv=None):
                                  fleet_pa_mod_size=a.fleet_pa_mod_size,
                                  pa_quintic=a.pa_quintic, pa_mod_shaped=a.pa_mod_shaped,
                                  pn_far=a.pn_far, leak_cal=a.leak_cal, pa_77=a.pa_77,
-                                 rx_tail_fir=a.rx_tail_fir)
+                                 rx_tail_fir=a.rx_tail_fir, leak_phase=a.leak_phase)
     describe(prof, var)
     if a.dry_run:
         print("\n--dry-run: nothing written.")

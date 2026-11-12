@@ -19,6 +19,7 @@ profile.json
 # same reasoning for the OFDM reconstruction figure
 !wifi_recon_*.npz
 *.bak
+*.bak_*
 .DS_Store
 .vscode/
 

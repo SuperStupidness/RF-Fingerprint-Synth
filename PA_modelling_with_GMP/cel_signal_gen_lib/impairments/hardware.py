@@ -1,7 +1,6 @@
 from typing import Optional
 from functools import lru_cache
 import numpy as np
-import pyfftw
 import scipy.signal
 
 
@@ -101,6 +100,7 @@ def add_symbol_clock_phase(
         return signal
 
     if method == 'fft':
+        import pyfftw   # only this method needs it; the generator uses 'fir'
         # 1. Get length and go to frequency domain
         N = len(signal)
         signal_fft = pyfftw.interfaces.numpy_fft.fft(signal)
@@ -721,8 +721,10 @@ def add_pa_nonlinearity(signal, model='saleh',
     - 'cubic': y = u + b*u*|u|^2 with b COMPLEX, so compression (Re b < 0)
                and AM/PM (Im b) are free to differ. This is the model fitted
                per radio/config (github_generator/data/isi_taps.json,
-               pa_b_re / pa_b_im); a quintic added nothing (4.35 -> 4.31x the
-               noise floor) and GMP cross-terms cost 21 parameters for 1.5x.
+               pa_b_re / pa_b_im). A quintic is real only at 89_433, where the
+               generator adds it with --pa-quintic (fit residual 1.25 -> 1.04x
+               the noise; data/pa_quintic.json); GMP cross-terms cost 21
+               parameters for 1.5x.
     - 'rapp':  amplitude-only soft limiter u / (1 + (|u|/A)^(2p))^(1/(2p)); it
                cannot produce AM/PM at all. A >= 100 is treated as linear.
     Both are fitted in NORMALISED units: u = x / rms(x[norm_slice]), and the

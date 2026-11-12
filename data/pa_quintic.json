@@ -1,5 +1,5 @@
 {
- "note": "Per-radio quintic of the gain-89 PA (--pa-quintic, 89_433 only). Fitted per July run 21-100 on the run-averaged aligned burst (per-burst x^4 CFO, LS sub-sample delay), data portion, model c0 x + ISI taps at +-1 symbol + c3 x|x|^2 + c5 x|x|^4 + conj(x) + derivative + t^k x (k 1-3); medians over runs. b5 = c5/c0 in the generator's normalised units (data rms 1). b3_shift = the change in c3/c0 when c5 is added (x|x|^2 and x|x|^4 overlap), added to the clean-refit cubic. Fit residual 1.25 -> 1.04 x the noise of the run average; c5 split-half (runs 21-60 vs 61-100) r 0.999. 2026-11-04.",
+ "note": "Per-radio quintic of the gain-89 PA (--pa-quintic; 89_433 and 89_915). Fitted per July run 21-100 on the run-averaged aligned burst (per-burst x^4 CFO, LS sub-sample delay), data portion, model c0 x + ISI taps at +-1 symbol + c3 x|x|^2 + c5 x|x|^4 + conj(x) + derivative + t^k x (k 1-3); medians over runs. b5 = c5/c0 in the generator's normalised units (data rms 1). b3_shift = the change in c3/c0 when c5 is added (x|x|^2 and x|x|^4 overlap), added to the clean-refit cubic. Fit residual 1.25 -> 1.04 x the noise of the run average; c5 split-half (runs 21-60 vs 61-100) r 0.999. 2026-11-04. 89_915 entries added 2026-11-12, same model and medians, from the raw captures (July runs 21-100, null-tail frame): fleet c5 -0.025+0.005j (opposite sign to 433), split-half r 0.997 / 0.987, residual 9.2 -> 6.4 x the noise of the run average.",
  "30BF779/89_433": {
   "b3_shift": [
    -0.025948,
@@ -261,6 +261,270 @@
   "b5": [
    0.011337,
    0.001778
+  ],
+  "n_runs": 80
+ },
+ "30BF779/89_915": {
+  "b3_shift": [
+   0.055904,
+   -0.013394
+  ],
+  "b5": [
+   -0.024724,
+   0.005807
+  ],
+  "n_runs": 80
+ },
+ "30BF795/89_915": {
+  "b3_shift": [
+   0.059132,
+   -0.00745
+  ],
+  "b5": [
+   -0.026069,
+   0.003225
+  ],
+  "n_runs": 80
+ },
+ "30BF796/89_915": {
+  "b3_shift": [
+   0.056944,
+   -0.013756
+  ],
+  "b5": [
+   -0.025166,
+   0.005865
+  ],
+  "n_runs": 80
+ },
+ "30BF7A4/89_915": {
+  "b3_shift": [
+   0.060434,
+   -0.010604
+  ],
+  "b5": [
+   -0.026679,
+   0.004482
+  ],
+  "n_runs": 80
+ },
+ "30BF7AB/89_915": {
+  "b3_shift": [
+   0.060499,
+   -0.013024
+  ],
+  "b5": [
+   -0.026761,
+   0.005616
+  ],
+  "n_runs": 80
+ },
+ "30BF7B6/89_915": {
+  "b3_shift": [
+   0.057295,
+   -0.011753
+  ],
+  "b5": [
+   -0.025507,
+   0.005125
+  ],
+  "n_runs": 80
+ },
+ "30BF7BE/89_915": {
+  "b3_shift": [
+   0.061711,
+   -0.010852
+  ],
+  "b5": [
+   -0.027107,
+   0.004671
+  ],
+  "n_runs": 80
+ },
+ "30BF7C1/89_915": {
+  "b3_shift": [
+   0.061235,
+   -0.012858
+  ],
+  "b5": [
+   -0.027028,
+   0.005563
+  ],
+  "n_runs": 80
+ },
+ "30EAE27/89_915": {
+  "b3_shift": [
+   0.055754,
+   -0.008281
+  ],
+  "b5": [
+   -0.024717,
+   0.003666
+  ],
+  "n_runs": 80
+ },
+ "30EAE34/89_915": {
+  "b3_shift": [
+   0.066632,
+   -0.011334
+  ],
+  "b5": [
+   -0.029412,
+   0.004989
+  ],
+  "n_runs": 80
+ },
+ "30EAE3E/89_915": {
+  "b3_shift": [
+   0.049846,
+   -0.007542
+  ],
+  "b5": [
+   -0.022027,
+   0.003238
+  ],
+  "n_runs": 80
+ },
+ "30EAE54/89_915": {
+  "b3_shift": [
+   0.063147,
+   -0.005615
+  ],
+  "b5": [
+   -0.027647,
+   0.00239
+  ],
+  "n_runs": 80
+ },
+ "30EAE76/89_915": {
+  "b3_shift": [
+   0.067099,
+   -0.013674
+  ],
+  "b5": [
+   -0.029674,
+   0.005959
+  ],
+  "n_runs": 80
+ },
+ "30ECB66/89_915": {
+  "b3_shift": [
+   0.047279,
+   -0.018101
+  ],
+  "b5": [
+   -0.021195,
+   0.007947
+  ],
+  "n_runs": 80
+ },
+ "30ECB67/89_915": {
+  "b3_shift": [
+   0.044643,
+   -0.009626
+  ],
+  "b5": [
+   -0.019757,
+   0.003964
+  ],
+  "n_runs": 80
+ },
+ "30ECB6B/89_915": {
+  "b3_shift": [
+   0.055463,
+   -0.015807
+  ],
+  "b5": [
+   -0.024497,
+   0.006925
+  ],
+  "n_runs": 80
+ },
+ "30ECB71/89_915": {
+  "b3_shift": [
+   0.0532,
+   -0.013656
+  ],
+  "b5": [
+   -0.023604,
+   0.00604
+  ],
+  "n_runs": 80
+ },
+ "30ECB80/89_915": {
+  "b3_shift": [
+   0.048716,
+   -0.01147
+  ],
+  "b5": [
+   -0.021694,
+   0.005032
+  ],
+  "n_runs": 80
+ },
+ "30ECB81/89_915": {
+  "b3_shift": [
+   0.045599,
+   -0.012819
+  ],
+  "b5": [
+   -0.020278,
+   0.005536
+  ],
+  "n_runs": 80
+ },
+ "30ECB84/89_915": {
+  "b3_shift": [
+   0.049302,
+   -0.00875
+  ],
+  "b5": [
+   -0.021737,
+   0.003827
+  ],
+  "n_runs": 80
+ },
+ "30ECB8A/89_915": {
+  "b3_shift": [
+   0.050568,
+   -0.006807
+  ],
+  "b5": [
+   -0.022299,
+   0.002976
+  ],
+  "n_runs": 80
+ },
+ "30ECBAD/89_915": {
+  "b3_shift": [
+   0.07041,
+   -0.007914
+  ],
+  "b5": [
+   -0.030915,
+   0.003492
+  ],
+  "n_runs": 80
+ },
+ "30ECBBC/89_915": {
+  "b3_shift": [
+   0.046456,
+   -0.01029
+  ],
+  "b5": [
+   -0.020571,
+   0.004478
+  ],
+  "n_runs": 80
+ },
+ "30ECBC5/89_915": {
+  "b3_shift": [
+   0.058404,
+   -0.010316
+  ],
+  "b5": [
+   -0.025772,
+   0.004675
   ],
   "n_runs": 80
  }

@@ -2,6 +2,51 @@
 
 Newest first. Where the default output changes, the listed flag reproduces the previous output bit for bit.
 
+## 2026-11-12
+
+Default output unchanged.
+
+### Added
+- `--pa-quintic` now covers 89_915 (`data/pa_quintic.json`, 24 new entries). Same model and medians as at 89_433 (July runs 21-100, run-averaged aligned burst, joint cubic + quintic fit), fitted on the raw captures. The 915 quintic has the opposite sign to 433's: fleet `b5` -0.025+0.005j (433: +0.012+0.004j), radio sd 0.0031 / 0.0013, split-half r 0.997 / 0.987. It lowers the fit residual from 9.2 to 6.4 times the noise of the run average, and the joint fit moves the cubic by +0.056 (`|b|` about halves).
+- On generated runs (as for 2026-11-11: 24 radios, the real run-22 payload, against real run 22), the 89_915 regrowth at 1.3-1.5 MHz goes from 0.91 dB above real to 0.27 dB above, and the middle-minus-ends excess from 0.68 dB to 0.16 dB. The cubic read barely moves (0.0023 to 0.0020 above real).
+- Each radio's `b5` carries from July to the later capture session (real part r 0.94) and the 40 MS/s session (r 0.88).
+
+## 2026-11-11
+
+**Default output changes: the shipped data are refitted on raw captures, and the signal goes through the null-tail receive filter.** Previous output: the previous `data/` (repository history), with `SG_DATA_DIR` pointing at it. The code alone changes nothing: with the previous `data/`, output is bit for bit the same.
+
+### Changed
+- The BB60 filter's passband rise (+0.24 / +0.42 / +0.71 dB at 375 / 500 / 675 kHz) is the order-10 elliptic's own 1 dB equal ripple, not the receiver's. The real null-tail noise is flat within about 0.25 dB to 1.6 MHz. The 2026-10-04 refit divided that rise out of the captures and put it back in the generator, which was consistent but fitted the taps to a passband the receiver does not have. Its flat-passband version (`RX_FIR_FLAT`) keeps the elliptic's ripple beyond 0.9 MHz: -0.9 dB at 1.3-1.5 MHz, where the PA's regrowth is, and the real regrowth shows no such dip.
+- **Shipped data refitted** (`isi_taps.json`, `srrc_ripple_per_config.json`, `pn_curves.json`, `srrc_preamble_transient.json`, `pa_gain_mod.json`). Same radios, sessions and runs as 2026-10-04, fitted on the raw captures with the null-tail filter (`data/bb60_rx_fir_tail_5msps.npy`) at the end of the fits' forward model. The ripple file records it (`"_fit_rx": "tail"`), and the generator then puts signal and noise through that filter. `rx_spur.json` and `lo_leakage.json` refit to the same values.
+- Held out (fit July run 21, score run 22, 24 radios, linear response + cubic + ripple, error relative to the noise floor), new against previous: 3.49 / 8.83 / 7.10 against 3.72 / 10.42 / 7.66 at 89_433 / 89_915 / 89_2400, better for 24 of 24 radios at every band. On the later capture session, with the July fits: 3.65 / 8.84 / 7.00 against 3.98 / 10.62 / 7.77, 24 of 24.
+- Generated against real (4 radios, July runs 11-30, per-symbol regression on the neighbour symbols): the ISI at lags -1 / +1 matches real within 0.15-0.23 % (previous 0.14-0.29 %), so the 2026-10-04 double count does not come back. The deterministic amplitude scatter sits +0.05 / -0.43 / -0.06 % from real at 433 / 915 / 2400 MHz (previous -0.11 / -0.55 / -0.13 %).
+- The fitted PA cubic is 5 % larger at 89_433 (median `|b|` 0.192, was 0.183) and at 89_915 (0.116, was 0.110). On generated runs (24 radios, per-radio fits, the real run-22 payload, burst-averaged and read with the burst-feature fit against real run 22), the 89_433 cubic reads 0.0020 below real (scale 1.011; previous 0.0044, 1.024), and 0.0027 below with `--pa-quintic --pa-mod-shaped --leak-cal` (scale 1.014; previous 0.0053, 1.028). So `--pa-b-scale 1.025` (build_burst_dataset.py), derived on the previous data, is now about 1.014 for that recipe. The regrowth at 1.3-1.5 MHz against its neighbours moves from 0.92 dB too low to 0.14 dB too low.
+- At 89_915 the cubic now reads 0.0023 above real (previous 0.0012 above), and the regrowth at 1.3-1.5 MHz sits 0.7 dB above real (previous 0.1 dB below). The cubic alone puts too much regrowth there; the previous filter's dip hid it. In the held-out fit a quintic term at 89_915 lowers the error from 8.6 to 6.7 with either filter; `--pa-quintic` covers 89_915 from 2026-11-12.
+- At 89_433 the PA modulation strength per unit `|b|` (`per_b` in `data/pa_gain_mod.json`) is rescaled to the new cubic (x0.954), so the generated gain step stays at the measured 4.91 %.
+
+### Not refitted
+- The opt-in files keep their 2026-10-04 values, calibrated with the previous data: `pa_quintic.json`, `pa_77.json`, `pn_far.json`, `leak_tail_cal.json`, `leak_phase.json`. So do `data/fitted_blocks_30BF779_89_433.npz` and the README result figures.
+- `--rx-tail-fir` now changes nothing in effect: the shipped data put the noise through the null-tail filter already.
+
+## 2026-11-10
+
+**Default output unchanged.**
+
+### Fixed
+- `pyfftw` is imported only by the `'fft'` method of `add_symbol_clock_phase`, so the generator runs with `numpy` and `scipy` alone (the import was at module level, so `import synth_dataset` failed without it).
+- A fast clock no longer overruns the capture: a last burst shifted past the end is cut to what fits (it raised a ValueError, e.g. 30BF795 77_433 at 1800 bursts). Output that ran before is unchanged.
+- An opt-in whose data file is missing now stops with a message naming the file (`--pa-77`, `--pa-quintic`, `--pn-far`, `--leak-cal`, `--leak-phase`, as `--rx-tail-fir` already did). Before, some crashed and some did nothing. A config with no entry in the file still prints a note and runs without the option.
+- The 2026-10-03 and 2026-10-04 entries: the carrier offset change (drift-widened spread, no memory) belongs to 2026-10-04, and no flag restores the previous draw.
+- Notes in `data/srrc_preamble_transient.json` and `data/pa_gain_mod.json`, and the PA docstring in `PA_modelling_with_GMP`, updated to the current behaviour.
+
+## 2026-11-09
+
+**Default output unchanged.**
+
+### Added
+- `--leak-phase` (433 and 2400 MHz): the TX leakage angle relative to the signal is drawn per run from a Gaussian around each radio's measured value, in place of uniform (`data/leak_phase.json`). The angle is measured on the null tail of every burst after removing the burst's CFO and aligning it onto its transmitted burst (delay and complex gain), then taken at the run's first burst with the fleet rotation rate (the tone sits -0.54 / -1.19 Hz from the carrier). On real captures it is a fixed value per radio: July runs 21-100 against the later session give circular r 0.83, 0.68, 0.83, 0.42 at 89_433, 89_2400, 77_433, 77_2400, with run-to-run spread 6-17 deg and 20-43 deg between radios. The generator turns the angle by a constant 3-10 deg per config, the same for every radio to within 0.6 deg, measured on twins built with the angle at 0; the centres have that removed. Twins built with the file match the July angles within 2 deg (r 0.99-1.00), the later session as well as July does, and the real run-to-run spread within 1 deg. The receiver DC keeps its uniform phase: it is added after the channel and sits 15-23 dB below the leakage. 915 MHz has no measured angles yet and stays uniform. The angle is drawn from the run's one uniform draw (inverse normal CDF, variation kind `gauss_u`), so every other draw of the run is the same as with the flag off; it is stored in [0, 2pi).
+- Variation kind `gauss_u`: a Gaussian taken from one uniform draw, with an optional `wrap` for angles.
+
 ## 2026-11-07
 
 **Default output unchanged.** Four opt-in options that close the per-radio gaps between the generated radios and the real July captures, measured with the same burst features on both (synthetic session 0 against July runs 21-100).
@@ -47,9 +92,10 @@ Newest first. Where the default output changes, the listed flag reproduces the p
 
 ## 2026-10-04
 
-**Default output changes: the burst transient, the ISI, the receive filter and the gain-89 PA modulation phase.** Previous output: `--full-transient --raw-taps --bb60-passband --random-pa-mod-phase --old-pa-mod-swing` (with the previous `data/`).
+**Default output changes: the burst transient, the ISI, the receive filter, the gain-89 PA modulation phase and the carrier offset draw.** Previous output: `--full-transient --raw-taps --bb60-passband --random-pa-mod-phase --old-pa-mod-swing` (with the previous `data/`), except the carrier offset (`ref_ppm`), which no flag restores.
 
 ### Changed
+- The carrier offset's run-to-run spread is the measured spread combined with the reference drift over a capture session (fleet 90th percentile), and runs are drawn independently. Previously it was three times the measured spread with its AR(1) memory (30BF779, 89_433: sd 0.0028 ppm, memory 0.56; now sd 0.0486 ppm, no memory).
 - The burst transient is one fleet shape per config scaled by a per-radio level, `transient_level_deg` (its rms phase swing over the data). It replaces each radio's six complex-cubic coefficients, which are kept in the profile as `settling_fitted`.
 - The ISI (the post-PA linear response) is one fleet response per config, slid in frequency by a per-radio `isi_shift_khz`. It replaces each radio's two complex taps, which are kept as `isi_taps_fitted`. In fingerprint mode the shift is drawn per run from a Gaussian at the fleet spread, instead of picking one of the fleet's tap sets.
 - The BB60 receive filter's passband is flattened when the data folder's fits already contain it (the fitted taps absorbed its +0.4 dB rise at 500 kHz, so it was counted twice). The measured filter is used when the fits were made with the passband divided out (`_bb60_equalised` in the ripple file).
@@ -79,7 +125,7 @@ Newest first. Where the default output changes, the listed flag reproduces the p
 ### Changed
 - Variation is now fingerprint-only. Carrier/clock offset, TX LO leakage, PA cubic and phase-noise level stay per radio. ISI taps, IQ imbalance and receiver DC are drawn from the whole fleet each run.
 - SNR is drawn per run over a wider range, reaching 10 dB below the fleet's measured values.
-- The carrier offset's run-to-run spread includes the reference drift measured over a capture session (fleet 90th percentile), and runs are drawn independently.
+- The carrier offset's run-to-run spread is three times the measured one, with its AR(1) memory between runs.
 - The PA cubic is now applied at 89_2400.
 
 ### Added

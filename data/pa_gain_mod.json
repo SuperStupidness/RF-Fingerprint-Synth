@@ -13,7 +13,7 @@
     0.04469,
     0.05343
    ],
-   "b_amp": 0.04588,
+   "b_amp": 0.04589,
    "phase_rad": 0.5722,
    "phase_sd_rad": 0.4734,
    "phase_n_runs": 480,
@@ -57,9 +57,9 @@
     "depth": 0.74
    },
    "per_b": {
-    "amp": 0.2682,
-    "bb_pre": 0.46448,
-    "bb_data": 0.1694
+    "amp": 0.25588,
+    "bb_pre": 0.44315,
+    "bb_data": 0.16162
    },
    "broadband_shape": {
     "what_it_is": "Measured spectrum of the broadband part of the PA modulation: the burst-to-burst residual's two leading SVD patterns (aligned burst minus its complex gain times the run average) less their least-squares fit on x, x(n+-5), conj x, x', x|x|^2. Power per 100 kHz bin, dB re the data power, fleet mean, separately on the data portion and the preamble. Used with --pa-mod-shaped: an additive pattern of this spectrum, drawn once per run, times the modulation phasor, rms = per_b x the radio's |b|, in place of the white multiplicative 'broadband' part.",
@@ -223,8 +223,8 @@
     "rms_data": 0.04859,
     "rms_pre": 0.07096,
     "per_b": {
-     "data": 0.253,
-     "pre": 0.387
+     "data": 0.24138,
+     "pre": 0.36923
     },
     "per_b_note": "rms / |b| with |b| the generator's cubic (less the quintic shift); measured rms / |b_run_fit| = 0.2536 / 0.3705 x 1.045 (mean |b_run_fit| / mean generator |b|)",
     "data_db_pre": [
@@ -529,7 +529,7 @@
  "phase_note": "phase_rad / phase_sd_rad: start phase of the modulation at the run's first burst, circular mean / sd over the training runs (analysis_scripts/measure_pa_mod_phase.py); the generator draws it per run",
  "tap_swing_note": "tap_swing: the ISI taps (relative to the main tap) swing with the modulation, taps_j = taps + c * r_j on the data portion, r_j the gain-step phasor; fleet median over the training radios, burst average with the BB60 passband divided out (analysis_scripts/measure_pa_mod_cubic.py fleet)",
  "depth_note": "tap_swing.depth_scale scales the measured swing direction (b_swing_measured, c) so the regrowth of each burst swings over the modulation cycle as much as real (sinusoid amplitude of the 0.75-1.6 MHz regrowth level at freq_hz, real vs generator, July runs 21-25, fleet median; analysis_scripts/measure_pa_mod_depth.py). --old-pa-mod-depth ignores it.",
- "broadband_note": "broadband: the part of the modulation swing that is not cubic (~75 % of its energy at 433 and 2400 MHz, ~60 % at 915). It is the burst times a fixed broadband pattern that rotates with the modulation, y_j = x (1 + m[n] r_j): zero in the null tail, the same level re the signal in the preamble, the data and its quiet stretches, flat across the receiver band; ~25-30 % of m is common to every run and radio (fixed in burst time), the rest differs per run. The generator (--pa-mod-broadband) uses white m per run at pre_rms / data_rms, set by round trip so the swing waveform measured on its output matches real (generalisation_work/width_swing.py, swing_pattern.py).",
+ "broadband_note": "broadband: the part of the modulation swing that is not cubic (~75 % of its energy at 433 and 2400 MHz, ~60 % at 915). It is the burst times a fixed broadband pattern that rotates with the modulation, y_j = x (1 + m[n] r_j): zero in the null tail, the same level re the signal in the preamble, the data and its quiet stretches, flat across the receiver band; ~25-30 % of m is common to every run and radio (fixed in burst time), the rest differs per run. The generator (--pa-mod-full) uses white m per run at pre_rms / data_rms (--pa-mod-shaped draws m with the measured spectrum, broadband_shape), set by round trip so the swing waveform measured on its output matches real (generalisation_work/width_swing.py, swing_pattern.py).",
  "inband_note": "inband: an extra cubic swing in the measured direction (tap_swing.b_swing_measured) at its own depth, band-limited by the SRRC pulse's spectrum before it is added, so it moves the symbols without changing the regrowth (--pa-mod-full). The cubic swing's depth_scale matches the regrowth swing; on real captures the modulation moves the in-band symbols more than a cubic of that size does, which shows as the windowed magnitude histogram breathing over the cycle. depth is set so that breathing matches real (generalisation_work/width_drive.py).",
  "per_b_note": "per_b (89_433 only): the modulation's gain step and broadband levels per unit |b|, the radio's own PA cubic. On real captures they are proportional to |b| across the 24 radios (gain step corr +0.92, R2 0.83 through the origin; broadband +0.94), the radios differ by ~4 %, and that strength identifies a radio in a later capture session (generalisation_work/feature_carry.py, session_features.py). The constants are the fleet values over the fleet's median |b| (0.183), so a radio at the median gets the fleet value; the generator needs only the radio's own b. Not used at 915 (R2 0.12) or 2400 (R2 0.00). --fleet-pa-mod-size = the fleet value for every radio."
 }
