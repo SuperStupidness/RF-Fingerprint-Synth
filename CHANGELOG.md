@@ -27,11 +27,41 @@ These options still work but are left out of `-h` and the option tables in `docs
 | `--fleet-pn` | every radio on the fleet's median phase-noise curve, also the five radios with fast phase noise at 89_2400 | 2026-11-17 |
 | `--no-rx-spur` | no receiver spur on the command line unless `--rx-spur` | 2026-11-18 |
 | `--pn-nyquist-half` | phase-noise draws of even length with their last frequency bin at half power | 2026-11-21 |
+| `--iq-after-pa` | the IQ block after the band ripple, with the stored values as given | 2026-12-06 |
+| `--leak-after-pa` | the leak added after the PA only, without the PA's cross terms | 2026-12-06 |
 | `--radial-filler` | adds the unmodelled radial remainder; never the default | — |
 
 The options add up: output from before an earlier date also needs every option dated after it, for example `--gain-step-mod --zero-gap` for the 2026-11-15 output at 89_433.
 
-Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured.
+Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured. From 2026-12-06 `--leak-before-pa` is accepted but does nothing: the leak enters the PA by default.
+
+## 2026-12-06 (fourth update)
+
+The default output changes: the IQ block and the TX LO leakage move before the PA. `--iq-after-pa --leak-after-pa` give the earlier output bit for bit, checked on every stored regression case. The shipped data are unchanged.
+
+### Changed (default output)
+
+- **IQ imbalance at the I/Q modulator (block 2).** The block is applied first, to the shaped burst, so its image goes through the LO's phases, the PA and the linear response as the signal does.
+  - Where the PA bends (gain 89, and gain 77 with `--pa-gain77`), the image is inverse-calibrated: the ratio put in at the modulator is the one that reads as the stored values after the PA, to first order. `docs/signal_chain.md`, block 2, gives the equation.
+  - The ground truth adds the applied ratio as `iq_mod_image_re` and `iq_mod_image_im`; `iq_amp_db` and `iq_phase_deg` keep the stored values.
+  - `--iq-at-modulator` now means the same place with the stored values applied as given. `--per-radio-iq-phase` and `--iq-before-pa` also apply them as given, as before.
+- **TX LO leakage into the PA (block 5).** Where the PA bends, the PA's cross terms on the leak are added to the burst, so the in-burst DC is `1 + 2b` times the tone. The null tail and the gap are unchanged. This was `--leak-before-pa`.
+- At gain 77 (`b = 0`) only the IQ block moves.
+- `profile.json` records the placement: `iq_at_modulator`, and where the PA bends `iq_inverse_cal` and `leak_before_pa`.
+- Round trip on 24 radios (10 runs × 50 bursts, fresh seeds) against the earlier order: the calibrated image reads as the stored values on 22, 18 and 15 of 24 radios at 89_433, 89_915 and 89_2400, with the rest not resolved and none failing. The leak's in-burst DC reads as predicted on 71 of 72 radio and config pairs; the 72nd, at 89_2400, was at 1.03 times the tolerance, and a declared rerun at 89_2400 on new seeds passed on all 24 radios (IQ there: 12 pass, 12 not resolved).
+- The radio identification table and the results in `docs/training_sets.md` were made with the earlier order.
+
+### Documentation
+
+- Blocks renumbered in the generator's order: 1 Burst, 2 IQ imbalance, 3 Burst transient, 4 Phase noise, 5 TX LO leakage, 6 PA, 7 Gain-89 modulation, 8 ISI, 9 Band ripple; 10–16 unchanged.
+- `figures/signal_chain_flags.png` follows, and adds `--iq-at-modulator`, `--iq-before-pa`, `--per-radio-iq-phase`, `--pn-sample-rate` and `--static-swing`.
+- Two `-h` texts and a code comment now point to `docs/` in place of the README.
+
+### Tests
+
+- `tests/regression_hashes.json`: new `current` hashes. The earlier ones are kept as `before_2026_12_06`, which the two options restore. Each case lists its opt-outs with their dates, and the parts each date changed.
+- `tests/test_order_flags.py`: each placement against the earlier order, the calibration's equation, the calibrated image read through the PA, and the default at gain 77 in closed form through the LO's phases and the linear blocks.
+- `analysis_scripts/continuous_pn_roundtrip.py` is pinned to the earlier order; its output is unchanged.
 
 ## 2026-12-06 (third update)
 

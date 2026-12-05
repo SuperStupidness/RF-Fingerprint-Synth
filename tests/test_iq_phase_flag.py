@@ -6,25 +6,30 @@ mean and e the config's excess run spread from data/iq_phase.json ("gauss_u"); w
 radio's own "gauss" draw becomes m + e z with the same normal word. No other draw moves.
 Placement: the I/Q modulator comes before the LO's phases (burst transient, phase noise), the PA and the RF response, so
 its image goes through them as the signal does: y = h * (e^{j theta} (a s + b conj(s))). On, the block sits on the
-shaped burst, before blocks 2-7. Off, it sits after them: y = a (h * e^{j theta} s) + b conj(h * e^{j theta} s), and a
-response that is a rotation e^{j theta} turns the image ratio by e^{-2j theta}. (Placed before the ISI only, the
+shaped burst, before blocks 3-9, with the values as given; the default has put it there too since 2026-12-06
+(inverse-calibrated where the PA bends; at 77_433 b = 0, so as given). With --iq-after-pa it sits after them:
+y = a (h * e^{j theta} s) + b conj(h * e^{j theta} s), and a response that is a rotation e^{j theta} turns the image
+ratio by e^{-2j theta}. (Placed before the ISI only, the
 2026-11-30 round trip still read the amplitude leak 0.44 deg/dB; with the transient stripped it read 0.0006.)
 Named inputs and expected outputs:
   1 data/iq_phase.json: format 1, the script and the input md5 recorded, 24 radios per config, e >= 0; where the
     cyclostationary session's table is present, each mean equals its row and e = sqrt(mean sd^2 - mean floor^2)
   2 profile 30BF779 / 77_433, on: variation {"kind": "gauss_u", "mu": m, "sd": e}, profile iq_at_modulator True and
-    iq_phase_deg m; --per-radio-nuisance: {"kind": "gauss", "mu": m, "sd": e}; off: no iq_at_modulator key
+    iq_phase_deg m; --per-radio-nuisance: {"kind": "gauss", "mu": m, "sd": e}; --iq-after-pa: no iq_at_modulator
+    key; default: iq_at_modulator True with the fleet's quantile draw
   3 a config or radio without an entry (89_433) stops with a message naming data/iq_phase.json
   4 two runs of 2 bursts, seed 7, on vs off: every ground-truth field equal except iq_phase_deg, which is
     m + e ndtri(Q^-1(v_off)); float rounding only
   5 add_iq_imbalance's input, 2 bursts: on, one call per run on the shaped burst, equal at unit data power to the
-    transmitted reference tx (complex64 rounding); off, one call per burst, on a burst that differs from tx
+    transmitted reference tx (complex64 rounding); with --iq-after-pa, one call per burst, on a burst that differs
+    from tx
   6 command line: with --per-radio-nuisance it runs; at 89_433 it stops with the message of 3
   7 rotation, s complex Gaussian (N 6500, seed 1), theta 10 deg, add_iq_imbalance(., 0.3, 2.0), least squares on the
     columns e^{j theta} s and e^{j theta} conj(s): on (rotation after IQ) beta / alpha = r0 =
     (g_i - g_q e^{-j phi}) / (g_i + g_q e^{j phi}), g_i = 10^(-0.3/40), g_q = 10^(0.3/40), phi 2 deg; off (rotation
     before IQ) r0 e^{-2j theta}; rounding only
-  (bit identity off: the default cases at 77_433 and 77_2400 in regression_hashes.json, recorded before the change)
+  (bit identity off: the 77_433 and 77_2400 cases' before_2026_12_06 states in regression_hashes.json, recorded before
+  the change and restored by --iq-after-pa --leak-after-pa)
     python -m pytest -q github_generator/tests/test_iq_phase_flag.py
 """
 import hashlib
@@ -76,8 +81,10 @@ def test_profile_spec():
     assert prof["iq_at_modulator"] is True and prof["iq_phase_deg"] == M
     prof, var = sd.profile_from_log("30BF779", "77_433", per_radio_iq_phase=True, fingerprint_only=False)
     assert var["iq_phase_deg"] == {"kind": "gauss", "mu": M, "sd": E}
-    prof, var = sd.profile_from_log("30BF779", "77_433")
+    prof, var = sd.profile_from_log("30BF779", "77_433", iq_after_pa=True)
     assert "iq_at_modulator" not in prof and var["iq_phase_deg"]["kind"] == "quantile"
+    prof, var = sd.profile_from_log("30BF779", "77_433")          # default since 2026-12-06: that place, fleet draw
+    assert prof["iq_at_modulator"] is True and var["iq_phase_deg"]["kind"] == "quantile"
 
 
 def test_no_entry_stops():
@@ -111,7 +118,7 @@ def test_iq_input(on, monkeypatch):
     seen = []
     iq0 = sd.add_iq_imbalance
     monkeypatch.setattr(sd, "add_iq_imbalance", lambda x, *a, **k: (seen.append(np.array(x)), iq0(x, *a, **k))[1])
-    prof, var = sd.profile_from_log("30BF779", "77_433", per_radio_iq_phase=on)
+    prof, var = sd.profile_from_log("30BF779", "77_433", **({"per_radio_iq_phase": True} if on else {"iq_after_pa": True}))
     tx, _, _ = sd.synth_run(prof, var, np.random.default_rng(3), {}, 2)
     t = tx.astype(complex)
     if on:

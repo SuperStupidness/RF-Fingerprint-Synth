@@ -1,6 +1,6 @@
 # Matching real captures, and training on twins
 
-What the opt-in options do to the match with real captures, and to networks trained on the generator's output. Block numbers refer to [`signal_chain.md`](signal_chain.md); the options are listed in [`options.md`](options.md).
+What the opt-in options do to the match with real captures, and to networks trained on the generator's output. Block numbers refer to [`signal_chain.md`](signal_chain.md); the options are listed in [`options.md`](options.md). Every result on this page was made before 2026-12-06, with the IQ block after the band ripple and the leak after the PA; `--iq-after-pa --leak-after-pa` give that order.
 
 On this page:
 
@@ -108,7 +108,7 @@ These are results on the dev sessions at one config; the 89_2400 result is [belo
 
 ## Phase-noise curves at 89_2400
 
-Nets trained on twins at 89_2400 (12 radios, 5 seeds, per run). The curves are block 3.
+Nets trained on twins at 89_2400 (12 radios, 5 seeds, per run). The curves are block 4.
 
 ### Own curves for the five fast radios
 

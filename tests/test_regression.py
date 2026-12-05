@@ -1,7 +1,8 @@
 """Regression: tiny fixed-seed runs of synth_dataset.py compared by md5 with regression_hashes.json.
 
-Per case: the default run matches "current", and the opt-out flag restores "before_<date>"
-(profile.json then also holds the opt-out's own key, which is dropped before comparing)."""
+Per case: the default run matches "current", and "before_<date>" is restored by every opt-out dated on or after that
+date (profile.json then also holds each opt-out's own key, which is dropped before comparing). "changes" names, per
+date, the parts that differ between that state and the next later one."""
 import hashlib
 import json
 import os
@@ -25,12 +26,12 @@ def _same_versions():
                     f"this is numpy {np.__version__} / scipy {scipy.__version__}")
 
 
-def _json_md5(path, drop=None):
-    """md5 of the JSON content (sorted keys, compact), so line endings do not matter; `drop` is a
-    profile key that must be present and true, removed first."""
+def _json_md5(path, drop=()):
+    """md5 of the JSON content (sorted keys, compact), so line endings do not matter; `drop`: profile
+    keys (one name or several) that must be present and true, removed first."""
     d = json.loads(Path(path).read_text())
-    if drop:
-        assert d["profile"].pop(drop) is True
+    for k in ([drop] if isinstance(drop, str) else drop):
+        assert d["profile"].pop(k) is True, k
     return hashlib.md5(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
 
@@ -40,7 +41,7 @@ def _check_reads(c):
         assert got == want, f"hashes recorded with {f} md5 {want}; it is now {got}"
 
 
-def run_hashes(args, out, drop=None):
+def run_hashes(args, out, drop=()):
     """md5 of the one run's tx and rx sigmf-data, profile.json and ground_truth.json."""
     env = dict(os.environ, **STORED["env"])
     r = subprocess.run([sys.executable, str(G / "synth_dataset.py"), *STORED["common_args"], *args, "--out", str(out)],
@@ -54,9 +55,13 @@ def run_hashes(args, out, drop=None):
             "ground_truth": _json_md5(cfg / "ground_truth.json")}
 
 
-def _before(c):
-    (b,) = [v for k, v in c.items() if k.startswith("before_")]
-    return b
+def _dates(c):
+    """The case's before_<date> states, oldest first, as "YYYY-MM-DD"."""
+    return sorted(k[len("before_"):].replace("_", "-") for k in c if k.startswith("before_"))
+
+
+def _state(c, date):
+    return c["before_" + date.replace("-", "_")]
 
 
 @pytest.mark.parametrize("name", [n for n, c in CASES.items() if "current" in c])
@@ -65,19 +70,21 @@ def test_default_output(name, tmp_path):
     assert run_hashes(CASES[name]["args"], tmp_path) == CASES[name]["current"]
 
 
-@pytest.mark.parametrize("name", [n for n, c in CASES.items() if "opt_out" in c])
-def test_opt_out_restores_earlier_output(name, tmp_path):
+@pytest.mark.parametrize("name,date", [(n, d) for n, c in CASES.items() for d in _dates(c)])
+def test_opt_outs_restore_earlier_output(name, date, tmp_path):
     c = CASES[name]
     _check_reads(c)
-    flag, key = c["opt_out"]
-    assert run_hashes([*c["args"], flag], tmp_path, drop=key) == _before(c)
+    oo = [(flag, key) for d, flag, key in c["opt_outs"] if d >= date]
+    assert run_hashes([*c["args"], *(f for f, _ in oo)], tmp_path, drop=[k for _, k in oo]) == _state(c, date)
 
 
-@pytest.mark.parametrize("name", [n for n, c in CASES.items() if "opt_out" in c])
-def test_stored_change_is_rx_only(name):
-    c, before = CASES[name], _before(CASES[name])
-    assert (c["current"]["rx"] != before["rx"]) == c["output_changed"]
-    assert {k: v for k, v in c["current"].items() if k != "rx"} == {k: v for k, v in before.items() if k != "rx"}
+@pytest.mark.parametrize("name", [n for n, c in CASES.items() if _dates(c)])
+def test_stored_changes(name):
+    c = CASES[name]
+    states = [_state(c, d) for d in _dates(c)] + [c["current"]]
+    assert sorted(c["changes"]) == _dates(c)
+    for d, a, b in zip(_dates(c), states, states[1:]):
+        assert sorted(k for k in a if a[k] != b[k]) == sorted(c["changes"][d]), d
 
 
 FUNCS = STORED["function_cases"]

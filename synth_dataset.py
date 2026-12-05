@@ -554,7 +554,7 @@ _PA_MOD_MODE = set(os.environ.get("SG_PA_MOD_MODE", "data+b+taps").split("+"))
 IQ_PATH_DEFAULT = ("89_433",)
 
 # --match-captures (match_captures=True): per config, the opt-ins that bring the twins' burst features closest
-# to real captures (README "Closest match to the real captures", measured 2026-11-17), as profile_from_log
+# to real captures (docs/training_sets.md "Closest match to the real captures", measured 2026-11-17), as profile_from_log
 # keywords. 915 MHz has none measured. --per-radio-transient was tested at 89_2400 and left out.
 MATCH_CAPTURES = {
     "89_433": ("pa_quintic", "leak_cal", "leak_phase"),
@@ -858,7 +858,7 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
                      channel_fade=False, iq_path_cubic=None, zero_gap=False, match_captures=False,
                      pn_sample_rate=False, pn_nyquist_half=False, static_swing=False,
                      per_radio_iq_phase=False, iq_before_pa=False, iq_at_modulator=False,
-                     leak_before_pa=False):
+                     leak_before_pa=False, iq_after_pa=False, leak_after_pa=False):
     """Device profile + variation spec for one radio/config.
 
     Run-level values come from the characterisation log, waveform-level fits
@@ -1351,19 +1351,33 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
         _fleet_nuisance(prof, var, log, cfg_dir, _src,
                         FP_SNR_DROP_DB if snr_drop_db is None else snr_drop_db,
                         per_radio_transient, taps_all=_taps_all)
-    if sum(map(bool, (per_radio_iq_phase, iq_at_modulator, iq_before_pa))) > 1:
-        raise SystemExit("--per-radio-iq-phase, --iq-at-modulator and --iq-before-pa each place the IQ block; "
-                         "use one")
+    if sum(map(bool, (per_radio_iq_phase, iq_at_modulator, iq_before_pa, iq_after_pa))) > 1:
+        raise SystemExit("--per-radio-iq-phase, --iq-at-modulator, --iq-before-pa and --iq-after-pa each place the "
+                         "IQ block; use one")
+    if leak_before_pa and leak_after_pa:
+        raise SystemExit("--leak-before-pa and --leak-after-pa place the leak in two places; use one")
+    # IQ / leak placement relative to the PA. Default (2026-12-06): the IQ block at the I/Q modulator, its image
+    # inverse-calibrated so the stored values read at the output as they did with the block after the PA
+    # (iq_inverse_cal), and the leak entering the PA with the burst (leak_before_pa). Both keys only where the PA
+    # bends: a cubic with b or b5 nonzero (not at gain 77 by default). --iq-after-pa / --leak-after-pa give the
+    # earlier order and write their own key. The opt-in placements apply the stored values as given.
+    _bends = prof["pa_kind"] == "cubic" and (complex(prof.get("pa_b_re", 0.0), prof.get("pa_b_im", 0.0)) != 0
+                                             or complex(prof.get("pa_b5_re", 0.0), prof.get("pa_b5_im", 0.0)) != 0)
     if per_radio_iq_phase:
         _per_radio_iq_phase(prof, var, radio, cfg_dir)
-    # IQ / leak placement relative to the PA (opt-in; keys absent when off)
-    if iq_at_modulator:
-        prof["iq_at_modulator"] = True
-    if iq_before_pa:
+    elif iq_before_pa:
         prof["iq_before_pa"] = True
-    if leak_before_pa:
-        if prof["pa_kind"] != "cubic":
-            raise SystemExit(f"--leak-before-pa needs the cubic PA; {radio}/{cfg_dir} uses {prof['pa_kind']!r}")
+    elif iq_after_pa:
+        prof["iq_after_pa"] = True
+    else:
+        prof["iq_at_modulator"] = True
+        if _bends and not iq_at_modulator:
+            prof["iq_inverse_cal"] = True
+    if leak_after_pa:
+        prof["leak_after_pa"] = True
+    elif leak_before_pa and prof["pa_kind"] != "cubic":
+        raise SystemExit(f"--leak-before-pa needs the cubic PA; {radio}/{cfg_dir} uses {prof['pa_kind']!r}")
+    elif _bends:
         prof["leak_before_pa"] = True
     return prof, var
 
@@ -1588,8 +1602,34 @@ def _pa(x, pa):
                                norm_slice=slice(DATA_START, DATA_END))
 
 
+def _iq_mu_nu(a_db, phi_deg):
+    """add_iq_imbalance(x, a_db, phi_deg) = mu x + nu conj(x): the two coefficients."""
+    g_i, g_q, ph = 10 ** (-a_db / 40.0), 10 ** (a_db / 40.0), np.deg2rad(phi_deg)
+    p = np.sqrt((g_i ** 2 + g_q ** 2) / 2.0)
+    return (g_i + g_q * np.exp(1j * ph)) / (2 * p), (g_i - g_q * np.exp(-1j * ph)) / (2 * p)
+
+
+def _iq_inverse(rho, x, b, b5):
+    """Default IQ placement: the image ratio rho_m = nu_m / mu at the modulator that reads as rho = nu / mu after the PA.
+
+    A widely linear reader reports beta / conj(alpha), the output's projections on conj(t) and t (t the unit burst).
+    With the IQ block after the PA it reads (mu / conj(mu)) rho. With x = mu (t + rho_m conj(t)) into the PA,
+    A(w) = w + b|w|^2 w + b5|w|^4 w (phase-equivariant, input scale normalised), it reads, to first order in rho_m,
+    (mu / conj(mu)) (P rho_m + Q conj(rho_m)) / conj(alpha0), with means over the data portion of the unit burst:
+    P = <|t|^2 (1 + 2b|t|^2 + 3b5|t|^4)>, Q = <t^4 (b + 2b5|t|^2)>, alpha0 = <|t|^2 (1 + b|t|^2 + b5|t|^4)>.
+    Returns the solution of P rho_m + Q conj(rho_m) = rho conj(alpha0). Cubic: P = 1 + 2b m4, Q = b mu4, alpha0 =
+    1 + b m4. x: the shaped burst (any scale)."""
+    w = np.asarray(x[DATA_START:DATA_END], complex)
+    w = w / np.sqrt(np.mean(np.abs(w) ** 2))
+    a2 = np.abs(w) ** 2
+    P = np.mean(a2 * (1 + 2 * b * a2 + 3 * b5 * a2 ** 2))
+    Q = np.mean(w ** 4 * (b + 2 * b5 * a2))
+    c = rho * np.conj(np.mean(a2 * (1 + b * a2 + b5 * a2 ** 2)))
+    return (np.conj(P) * c - Q * np.conj(c)) / (abs(P) ** 2 - abs(Q) ** 2)
+
+
 def _pa_leak_terms(x, pa, ell):
-    """--leak-before-pa: what the cubic PA adds to a leak `ell` that enters with the burst `x`, beyond the leak itself.
+    """Leak before the PA (default where the PA bends; --leak-after-pa: off): what the cubic PA adds to a leak `ell` that enters with the burst `x`, beyond the leak itself.
 
     D = s0 g [A(u + l) - A(u) - A(l)], A(w) = w + b|w|^2 w + b5|w|^4 w, u = x / s0 (s0 the data rms, as _pa),
     g = 1 / rms_data(A(u)) (the burst's own rescale), l = ell / (s0 g). x, ell: (BURST_LEN,) complex, ell in the
@@ -1645,13 +1685,15 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
 
     Impairment order:
 
-      once per run   SRRC(ZC preamble + random QPSK)  [x settling, cubic route]
+      once per run   SRRC(ZC preamble + random QPSK) -> IQ (at the modulator, inverse-calibrated where the PA
+                     bends)  [x settling, cubic route]
       once per run   one phase-noise process across all bursts [not with --per-burst-pn]
-      per burst      phase noise (own draw, or the run's slice) -> PA -> ISI
+      per burst      phase noise (own draw, or the run's slice) -> PA (with the leak's cross terms) -> ISI
                      -> [settling, measured route]
-                     -> [ripple FIR] -> IQ -> TX leakage -> [channel, --channel]
+                     -> [ripple FIR] -> TX leakage tone -> [channel, --channel]
                      -> CFO -> RX DC -> timing -> AWGN
       once per run   BB60 receive filter -> additive floor
+      (--iq-after-pa --leak-after-pa, the order before 2026-12-06: IQ after the ripple FIR, no cross terms)
 
     Everything after the SRRC is at sample rate. PA before ISI: the PA is in
     the transmitter and the ISI is everything after it (the other order fits
@@ -1716,10 +1758,20 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
           ).astype(np.complex64)
     _base0 = None       # the image-free burst, for the I/Q-path term, when the IQ block comes first
     if prof.get("iq_at_modulator"):
-        # --per-radio-iq-phase / --iq-at-modulator: the I/Q modulator first, before the LO's phases (burst transient,
-        # phase noise), the PA and the linear response, so the image goes through all of them as the signal does
+        # the I/Q modulator first (default; --per-radio-iq-phase, --iq-at-modulator), before the LO's phases (burst
+        # transient, phase noise), the PA and the linear response, so the image goes through all of them as the
+        # signal does. Default where the PA bends: the image inverse-calibrated (_iq_inverse) so it reads at the PA
+        # output as the stored values; the opt-ins apply the stored values as given
         _base0 = base
-        base = add_iq_imbalance(base, IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
+        _b_run = complex(p["pa_b_re"], p["pa_b_im"])
+        _b5_run = complex(prof.get("pa_b5_re", 0.0), prof.get("pa_b5_im", 0.0))
+        if prof.get("iq_inverse_cal") and (_b_run != 0 or _b5_run != 0):
+            _mu, _nu = _iq_mu_nu(IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
+            _rho_m = _iq_inverse(_nu / _mu, base, _b_run, _b5_run)
+            p["iq_mod_image_re"], p["iq_mod_image_im"] = float(_rho_m.real), float(_rho_m.imag)
+            base = _mu * base + (_mu * _rho_m) * np.conj(base)
+        else:
+            base = add_iq_imbalance(base, IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
     # Burst transient, applied once per run: the measured phase-only shape
     # where one exists (applied after the ISI, per burst, as fit_hammerstein
     # removed it), else the cubic (folded into `base` before the PA, as fitted,
@@ -2054,7 +2106,7 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         else:
             b = b / _n if _v_iq is None else (b + _v_iq) / _n
         if prof.get("leak_before_pa"):
-            # --leak-before-pa: the leak also enters the PA with the burst. Its cross terms go through the same linear
+            # the leak also enters the PA with the burst (default where the PA bends; --leak-after-pa: off). Its cross terms go through the same linear
             # blocks as the burst; the tone at the PA input is the output tone over G0, the DC gain of those blocks
             # and of the normalisation, so the tail reads as before and the in-burst DC is (1 + 2b) times the tone
             _tone = 10 ** (_leak_dbc / 20.0) * np.exp(1j * (
@@ -2077,6 +2129,7 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         elif _bb is not None:
             b = b * (1.0 + _bb * _rot)
         if not (prof.get("iq_at_modulator") or prof.get("iq_before_pa")):
+            # --iq-after-pa: the IQ block here, after the ripple, as before 2026-12-06
             b = add_iq_imbalance(b, IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
         # TX LO leakage: a tone lo_leak_offset_hz from the CFO (0 with
         # --old-leakage), phase continuous across bursts
@@ -2535,7 +2588,7 @@ def main(argv=None):
                    help="with --channel: the noise referenced to the power before the channel, so the "
                         "SNR moves with the channel gain (default: data power restored, SNR as set)")
 
-    g = ap.add_argument_group("closer match to real captures (opt-in; the README says what each "
+    g = ap.add_argument_group("closer match to real captures (opt-in; docs/training_sets.md says what each "
                               "does to twin-trained nets)")
     g.add_argument("--match-captures", action="store_true",
                    help="this config's options below that bring the twins' burst features closest to real "
@@ -2547,19 +2600,15 @@ def main(argv=None):
                         "(pa_quintic.json). Off = the cubic alone")
     g.add_argument("--per-radio-iq-phase", action="store_true",
                    help="each radio's measured IQ phase imbalance (iq_phase.json: July mean from the iq_time "
-                        "estimator, plus the fleet's run spread beyond its floor) in place of the fleet draw, and the "
-                        "IQ block at the modulator, before the burst transient, phase noise, PA and ISI, so the image "
-                        "goes through the LO's phases and the RF response as the signal does; configs in "
-                        "iq_phase.json only. Amplitude keeps its draw. Off = the fleet draw, IQ after the ripple")
+                        "estimator, plus the fleet's run spread beyond its floor) in place of the fleet draw, applied "
+                        "as given at the modulator (no inverse calibration); configs in iq_phase.json only. Amplitude "
+                        "keeps its draw. Off = the fleet draw")
     g.add_argument("--iq-at-modulator", action="store_true",
-                   help="the IQ block at the modulator, as --per-radio-iq-phase places it, with the fleet draws: "
-                        "first, before the burst transient, phase noise, PA and ISI. Any config. Off = after the ripple")
+                   help="the IQ block at the modulator, where the default puts it, with the stored values applied "
+                        "as given: no inverse calibration through the PA. Off = calibrated")
     g.add_argument("--iq-before-pa", action="store_true",
-                   help="the IQ block on the PA input, after phase noise and before the PA, ISI, settling and ripple. "
-                        "Off = after the ripple")
-    g.add_argument("--leak-before-pa", action="store_true",
-                   help="the TX leak also enters the PA with the burst: the cubic's cross terms (in-burst DC 1 + 2b "
-                        "times the tail tone) are added; the tail and gap tone are unchanged. Off = the leak after the PA")
+                   help="the IQ block on the PA input, after phase noise and the burst transient, with the stored "
+                        "values as given. Off = at the modulator")
     g.add_argument("--pa-gain77", dest="pa_77", action="store_true",
                    help="gain 77: each radio's small measured cubic instead of 0 (pa_77.json, "
                         "sized so the burst-feature fit reads as on real July). Off = gated to 0")
@@ -2578,17 +2627,17 @@ def main(argv=None):
                    help="the leakage angle relative to the signal drawn around the radio's "
                         "measured value (leak_phase.json). Off = uniform per run")
     g.add_argument("--pa-mod-full", action="store_true",
-                   help="earlier extension of the gain-89 modulation (block 5): adds to the default gain step "
+                   help="earlier extension of the gain-89 modulation (block 7): adds to the default gain step "
                         "and swings an in-band-only cubic swing and a broadband part (the burst times a white "
                         "pattern per run), and turns the modulation on at gain 77. At 89_433 it brings back "
                         "the earlier gain-step model in place of the I/Q-path default")
     g.add_argument("--pa-mod-shaped", action="store_true",
-                   help="earlier model of block 5 (89_433): --pa-mod-full with its broadband part drawn with "
+                   help="earlier model of block 7 (89_433): --pa-mod-full with its broadband part drawn with "
                         "the measured spectrum (pa_gain_mod.json 'broadband_shape'), additive, rms per unit |b|; "
                         "in place of the I/Q-path default")
     g.add_argument("--static-swing", action="store_true",
-                   help="89_433, with the I/Q-path default of block 5: a symbol-level stand-in for the parts of the "
-                        "modulation the default leaves out (README, block 5). Adds the burst's fixed distortion (PA, "
+                   help="89_433, with the I/Q-path default of block 7: a symbol-level stand-in for the parts of the "
+                        "modulation the default leaves out (docs/signal_chain.md, block 7). Adds the burst's fixed distortion (PA, "
                         "ISI, settling, ripple), in the signal band, times the modulation phasor once and twice per "
                         "cycle, at the size measured on real captures (static_swing.json). Off = not added")
 
@@ -2606,6 +2655,9 @@ def main(argv=None):
     ap.add_argument("--gain-step-mod", dest="iq_path_cubic", action="store_const", const=False, help=H)
     ap.add_argument("--fleet-pn", dest="per_radio_pn", action="store_const", const=False,
                     help=H)                 # every radio on the fleet curve: the default before 2026-11-17
+    ap.add_argument("--leak-before-pa", action="store_true", help=H)   # the default since 2026-12-06
+    ap.add_argument("--iq-after-pa", action="store_true", help=H)      # IQ after the ripple: before 2026-12-06
+    ap.add_argument("--leak-after-pa", action="store_true", help=H)    # no PA cross terms: before 2026-12-06
     for _f in ("--radial-filler", "--per-burst-pn", "--cubic-preamble", "--old-leakage", "--gate-pa-2400",
                "--old-pa-mod-swing", "--old-pa-mod-depth", "--random-pa-mod-phase", "--bb60-passband",
                "--raw-taps", "--full-transient", "--fleet-pa-mod-size", "--no-pa-mod-2400", "--rx-tail-fir",
@@ -2643,7 +2695,8 @@ def main(argv=None):
                                  pn_sample_rate=a.pn_sample_rate, pn_nyquist_half=a.pn_nyquist_half,
                                  static_swing=a.static_swing, per_radio_iq_phase=a.per_radio_iq_phase,
                                  iq_before_pa=a.iq_before_pa, iq_at_modulator=a.iq_at_modulator,
-                                 leak_before_pa=a.leak_before_pa)
+                                 leak_before_pa=a.leak_before_pa, iq_after_pa=a.iq_after_pa,
+                                 leak_after_pa=a.leak_after_pa)
     describe(prof, var)
     if a.dry_run:
         print("\n--dry-run: nothing written.")

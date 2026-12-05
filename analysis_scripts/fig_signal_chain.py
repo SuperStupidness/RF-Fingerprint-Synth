@@ -26,24 +26,29 @@ ROLE = {
 # (column, number, title, model, role, optional, [(flag, what it does)])
 BLOCKS = [
     (0, "1", "Burst", "preamble + QPSK data + null tail, SRRC", "none", False, []),
-    (0, "2", "Burst transient", "x g(t),  g = 1 + L (s1 t + s2 t^2 + s3 t^3)", "run", False,
+    (0, "2", "IQ imbalance", "skew at the modulator, inverse-calibrated", "run", False,
+     [("--iq-at-modulator", "values as given, not calibrated"),
+      ("--iq-before-pa", "on the PA input, values as given"),
+      ("--per-radio-iq-phase", "phase: this radio's own (77_433)")]),
+    (0, "3", "Burst transient", "x g(t),  g = 1 + L (s1 t + s2 t^2 + s3 t^3)", "run", False,
      [("--per-radio-transient", "level: this radio's own")]),
-    (0, "3", "Phase noise", "x exp(j phi(t)), one process per run", "fleet", False,
+    (0, "4", "Phase noise", "x exp(j phi(t)), one process per run", "fleet", False,
      [("--per-radio-pn", "every radio's own (default: 5 at 2400)"),
-      ("--pn-far", "adds 0.5-1.5 MHz (2400 MHz)")]),
-    (0, "4", "PA", "u + b u|u|^2", "radio", False,
-     [("--pa-quintic", "adds b5 u|u|^4 (89_433, 89_915)"),
-      ("--pa-gain77", "small cubic at gain 77")]),
-    (0, "5", "Gain-89 modulation", "I/Q-path product (89_433) or gain step", "fleet", False,
-     [("--no-gain89-mod", "block off"),
-      ("--pa-mod-full", "earlier: gain step + in-band, broadband"),
-      ("--pa-mod-shaped", "earlier: broadband with real spectrum")]),
-    (0, "6", "ISI", "taps at -1, +1 symbol, slid in frequency", "run", False, []),
-    (0, "7", "Band ripple", "301-tap FIR per config", "fleet", False, []),
-    (0, "8", "IQ imbalance", "gain and phase skew on (I, Q)", "run", False, []),
-    (0, "9", "TX LO leakage", "+ tone next to the carrier", "radio", False,
+      ("--pn-far", "adds 0.5-1.5 MHz (2400 MHz)"),
+      ("--pn-sample-rate", "drawn at the sample rate, to 2.5 MHz")]),
+    (0, "5", "TX LO leakage", "+ tone next to the carrier, into the PA", "radio", False,
      [("--leak-tail-cal", "level as read in the null tail"),
       ("--leak-phase", "angle: this radio's own")]),
+    (0, "6", "PA", "u + b u|u|^2", "radio", False,
+     [("--pa-quintic", "adds b5 u|u|^4 (89_433, 89_915)"),
+      ("--pa-gain77", "small cubic at gain 77")]),
+    (0, "7", "Gain-89 modulation", "I/Q-path product (89_433) or gain step", "fleet", False,
+     [("--no-gain89-mod", "block off"),
+      ("--pa-mod-full", "earlier: gain step + in-band, broadband"),
+      ("--pa-mod-shaped", "earlier: broadband with real spectrum"),
+      ("--static-swing", "fixed distortion's swing (89_433)")]),
+    (0, "8", "ISI", "taps at -1, +1 symbol, slid in frequency", "run", False, []),
+    (0, "9", "Band ripple", "301-tap FIR per config", "fleet", False, []),
     (1, "", "Channel", "off by default; 3GPP TDL tap bank", "none", True,
      [("--channel NAME", "on, one draw per run"),
       ("--channel-per-burst", "new draw every burst"),
@@ -59,7 +64,7 @@ BLOCKS = [
     (1, "16", "Post-filter floor", "45 dB below the noise, while transmitting", "rx", False, []),
     (1, "", "Synthetic capture", "SigMF, real capture layout", "none", False, []),
 ]
-NOTE = ("--per-radio-nuisance: blocks 2, 3, 6, 8, 11 and 13 and the carrier-offset spread use this radio's own measured "
+NOTE = ("--per-radio-nuisance: blocks 2, 3, 4, 8, 11 and 13 and the carrier-offset spread use this radio's own measured "
         "values in place of the fleet's.\n"
         "--match-captures: the options above that bring the twins closest to real captures for the config "
         "(docs/training_sets.md, \"Closest match to the real captures\"); none at 915 MHz.")

@@ -1,6 +1,6 @@
 # Signal chain
 
-<p align="center"><img src="../figures/signal_chain_flags.png" width="900" alt="Signal chain in block order: transmit path (burst, burst transient, phase noise, PA, gain-89 modulation, ISI, band ripple, IQ imbalance, TX leakage), then the optional channel and the receive path (carrier offset, receiver DC, sampling clock, noise, receiver spur, receive filter, post-filter floor), each block coloured by where its parameters come from, with the options that act on it"></p>
+<p align="center"><img src="../figures/signal_chain_flags.png" width="900" alt="Signal chain in block order: transmit path (burst, IQ imbalance, burst transient, phase noise, TX leakage, PA, gain-89 modulation, ISI, band ripple), then the optional channel and the receive path (carrier offset, receiver DC, sampling clock, noise, receiver spur, receive filter, post-filter floor), each block coloured by where its parameters come from, with the options that act on it"></p>
 
 Blocks are numbered as below and coloured by where their parameters come from by default: per radio, drawn from the fleet each run, fixed for the fleet, or the receiver's. Dashed blocks are off unless their option is given. The options beside a block are the ones that act on it. `analysis_scripts/fig_signal_chain.py` draws it.
 
@@ -16,17 +16,43 @@ Results of networks trained on the generator's output are in [`training_sets.md`
 
 ## Block models
 
-In the order the generator applies them. The signal is rescaled to unit power over the data portion before the PA and again before the IQ block. "Per radio", "fleet" and "per run" refer to the default (fingerprint-only) settings.
+In the order the generator applies them. The signal is rescaled to unit power over the data portion before the PA and again after the band ripple. Before 2026-12-06 the IQ block came after the band ripple and the leak after the PA; `--iq-after-pa --leak-after-pa` give that order ([CHANGELOG](../CHANGELOG.md#reproducing-earlier-versions)). "Per radio", "fleet" and "per run" refer to the default (fingerprint-only) settings.
 
 ### 1. Burst
 
 100 preamble symbols (the same in every burst), 1000 QPSK data symbols (drawn per run) and 200 null symbols, shaped by a square-root raised-cosine pulse (β = 0.35, 10-symbol span) at 5 samples per symbol, 5 Msps.
 
-### 2. Burst transient
+### 2. IQ imbalance
+
+**Model.** `I′ = g_I·I`, `Q′ = g_Q·(I·sin φ + Q·cos φ)`, with `g_I = 10^(a/40)`, `g_Q = 10^(−a/40)`, then rescaled to the same power. `a` is `iq_amp_db` and `φ` is `iq_phase_deg`, both drawn per run from the fleet.
+
+The block is applied first, to the shaped burst, where the I/Q modulator sits: the LO's phases (blocks 3 and 4), the PA and the linear response all come after it, so the image goes through them as the signal does.
+
+**Inverse calibration.** `a` and `φ` are measured on real captures at the output, as the image over the signal in a widely linear fit. Where the PA bends (gain 89, and gain 77 with `--pa-gain77`), the image put in at the modulator is set so that it reads as the stored values after the PA.
+
+- With `ρ` the stored image ratio and `t` the run's burst at unit power over the data portion, the applied ratio `ρ_m` solves `P·ρ_m + Q·conj(ρ_m) = ρ·conj(α₀)`, to first order in `ρ`.
+- `P = ⟨|t|²(1 + 2b|t|² + 3b₅|t|⁴)⟩`, `Q = ⟨t⁴(b + 2b₅|t|²)⟩`, `α₀ = ⟨|t|²(1 + b|t|² + b₅|t|⁴)⟩`. For the cubic, `P = 1 + 2b·m₄`, `Q = b·μ₄` and `α₀ = 1 + b·m₄`, with `m₄ = ⟨|t|⁴⟩` and `μ₄ = ⟨t⁴⟩`.
+- The ground truth keeps the stored values under `iq_amp_db` and `iq_phase_deg` and adds the applied ratio as `iq_mod_image_re` and `iq_mod_image_im`.
+- The image's passage through the LO phases and the linear blocks is not calibrated. On twins it moves the image's reading by a median of 2 % of its size at 433 MHz, 4 % at 915 MHz and 10–15 % at 2400 MHz (up to 31 %), where the burst transient turns the most.
+- Round trip on 24 radios × 10 runs × 50 bursts with fresh seeds, read with a widely linear fit against the block after the PA: the calibrated image reads as the stored values within three standard errors on 22, 18 and 15 radios at 89_433, 89_915 and 89_2400 and fails on none. The other 2, 6 and 9 are not resolved: there the PA's effect on the image is smaller than 10 runs resolve. A rerun at 89_2400 on new seeds gave 12 passes and 12 not resolved. Applied as given (`--iq-at-modulator`), the image reads off by the PA's first-order effect.
+
+**Measurements.**
+
+- In the earlier position, after the band ripple, the burst transient's phase turned the twins' image ratio by about 3° at 77_433 and 18° at 77_2400, and the amplitude imbalance leaked into the measured phase at 0.44° per dB at 77_433. With the block first, the leak is gone (−0.002° per dB).
+- The radios' means differ by 0.007° (sd), and each radio's mean carries to the later session (r 0.76) and to the 40 MS/s session (r 0.98).
+
+**Options.**
+
+- `--per-radio-iq-phase` (77_433): `φ` is the radio's July mean plus a fleet run-to-run spread of 0.0028°, applied as given at the same place.
+- `--iq-at-modulator`: the same place, with the stored values applied as given, without the inverse calibration.
+- `--iq-before-pa` puts the block on the PA input, after phase noise (block 4), with the values as given.
+- The normalisations after the block include the image, and the I/Q-path term (block 7) is built from the burst without it.
+
+### 3. Burst transient
 
 `x·g(t)` with `g(t) = 1 + L·(s₁t + s₂t² + s₃t³)`, `t` = sample index / burst length. `s₁..s₃` are complex and shared by the fleet, scaled to 1° rms phase over the data portion; `L` is the level in degrees, drawn per run. Over the preamble the measured fleet phase profile replaces the cubic.
 
-### 3. Phase noise
+### 4. Phase noise
 
 **Model.** `x·exp(jφ(t))`. `φ` is one Gaussian process per run with spectrum `S_φ(f)` given at 19 frequencies from 1.5 Hz to 500 kHz (log-log interpolation), so the bursts of a run share the slow wander. The curve is drawn at the symbol rate, so it carries nothing above 500 kHz.
 
@@ -48,7 +74,30 @@ In the order the generator applies them. The signal is rescaled to unit power ov
 
 What the curves do to networks trained on twins at 89_2400 is in [`training_sets.md`](training_sets.md#phase-noise-curves-at-89_2400).
 
-### 4. PA
+### 5. TX LO leakage
+
+**Model.** `+ 10^(ℓ/20)·exp(j(θ + 2π·f_o·t))`, added before the carrier offset, so the tone sits `f_o` from it. `ℓ` (dBc) is per radio and drawn per run; `f_o` is a fleet constant per band (−0.54, −0.60, −1.19 Hz); `θ` is uniform per run.
+
+The leak enters the PA with the burst. Where the PA bends, its cross terms `D = s₀·g·(A(u + l) − A(u) − A(l))` are added to the burst, with `A` the PA of block 6, `u` the PA input at unit data power, `g` the PA's output rescale, and `l` the tone at the PA input, scaled by the DC gain of blocks 8, 9 and the normalisation. Where the burst is zero the PA adds nothing, so the null tail and the gap read the stored level.
+
+- In the burst the DC is then `1 + 2b` times the tone.
+- Where the gain-89 modulation is the gain step (89_915, 89_2400), the cross terms carry the step with the burst; the tone does not.
+- The leak at the PA input does not see the phase noise or the burst transient.
+- At gain 77 `b = 0` and the PA adds nothing.
+- Round trip on the same twins: the in-burst DC change reads as `1 + 2b` predicts on 24, 24 and 23 radios at 89_433, 89_915 and 89_2400. The 24th radio at 89_2400 was at 1.03 times the tolerance; a rerun at 89_2400 on new seeds, declared before it was run, passed on all 24.
+
+**On real captures.**
+
+- `θ`, measured against the signal at the run's first burst, is a fixed value per radio: it carries from July to the later session (circular r 0.83, 0.68, 0.83, 0.42 at 89_433, 89_2400, 77_433, 77_2400) and wanders 6–17° run to run, against 20–43° between radios.
+- On this receiver DC sits 15–23 dB below the leakage, and its phase stays uniform per run: it is added after the channel.
+- The null-tail tone reads 0.2–0.7 dB above the table level, plus a fixed part near −72 dBc (−59 dBc at 77_2400).
+
+**Options.**
+
+- `--leak-phase` draws `θ` per run from a Gaussian around each radio's value, with its measured spread. The centres are the real angles minus the generator's own offset (3–10°, the same for every radio), measured on twins built with `θ` = 0.
+- `--leak-tail-cal` injects the level read on real captures, so the tone reads as on real captures.
+
+### 6. PA
 
 **Model.** `y = u + b·u·|u|²`, `b` complex and per radio: `Re b < 0` is compression, `Im b` is AM/PM. Used at gain 89; at gain 77 the fit does not support it and `b = 0`.
 
@@ -57,7 +106,7 @@ What the curves do to networks trained on twins at 89_2400 is in [`training_sets
 - `--pa-gain77` uses each radio's small measured cubic at gain 77 instead; it differs per radio and carries to later sessions.
 - `--pa-quintic` (89_433, 89_915) adds `b₅·u·|u|⁴` per radio, with the cubic moved to the joint fit. At 915 the quintic has the opposite sign (fleet b₅ −0.025, against +0.012 at 433).
 
-### 5. Gain-89 modulation (I/Q-path compression product)
+### 7. Gain-89 modulation (I/Q-path compression product)
 
 Called PA modulation in earlier versions.
 
@@ -65,7 +114,7 @@ Called PA modulation in earlier versions.
 
 The block has two models. At 89_433 the default is the I/Q-path compression product. At the other configs, and at 89_433 with `--gain-step-mod`, `--pa-mod-full` or `--pa-mod-shaped`, the modulation is a gain step with swings.
 
-#### 5a. I/Q-path compression product (89_433 default, from 2026-11-17)
+#### 7a. I/Q-path compression product (89_433 default, from 2026-11-17)
 
 **Model.** The I and Q paths compress separately while the signal turns against them, which adds
 
@@ -103,14 +152,14 @@ at the PA output, before the ISI taps, over the whole burst (`s` the PA input, `
 
 **`--static-swing`** (opt-in) is a stand-in for them at the symbol instants, where QPSK makes those orders proportional to the symbol, so that they look like the symbols' fixed distortion.
 
-- Per burst it adds `w_j = F[b_j − c_j·s_j]·(a₁κ_j + b₁·conj(κ_j) + a₂κ_j² + b₂·conj(κ_j)²)`, with `b_j` the burst after blocks 4, 6 and 7, `s_j` the PA input, `c_j` their gain over the data portion and `F` the signal band (|f| ≤ 0.675 MHz), so the regrowth is unchanged.
-- It is formed after block 7 and added with the I/Q-path term, before the rescale ahead of block 8.
+- Per burst it adds `w_j = F[b_j − c_j·s_j]·(a₁κ_j + b₁·conj(κ_j) + a₂κ_j² + b₂·conj(κ_j)²)`, with `b_j` the burst after blocks 6, 8 and 9, `s_j` the PA input, `c_j` their gain over the data portion and `F` the signal band (|f| ≤ 0.675 MHz), so the regrowth is unchanged.
+- It is formed after block 9 and added with the I/Q-path term, before the rescale that follows block 9.
 - The four constants are real minus twin, measured at the symbol instants and divided by the factor at which twins read them back (0.70–0.92, angles within 1.2°); the later session repeats the real values within 12 % and 10°.
 - Checked on twins (24 radios × 10 runs × 50 bursts, the default as control) against held-out July runs: the phase width's swing is 0.04° from real once per cycle (default 0.11°) and 0.05° twice per cycle (default 0.10°), and the |symbol| width swings 0.98 % and 0.36 % (real 1.03 % and 0.33 %, default 1.22 % and 0.24 %).
 - With it on, `K` reads 1 % lower than by default (0.0465 against 0.0470, real 0.0468), the main term's level 0.16 dB lower (0.09 dB below real), and the counter-rotating pair, which was calibrated without it, 5–9 % higher.
 - Its waveform is not the real one: once the higher orders are fitted, it adds at most 1.1 % on real.
 
-#### 5b. Gain step with swings
+#### 7b. Gain step with swings
 
 Used at every config other than 89_433, and at 89_433 with `--gain-step-mod`, `--pa-mod-full` or `--pa-mod-shaped`.
 
@@ -128,47 +177,13 @@ Used at every config other than 89_433, and at 89_433 with `--gain-step-mod`, `-
 - `--pa-mod-shaped` (89_433) replaces the white broadband pattern with the one measured on real captures: an additive pattern `e[n]·r_j`, drawn once per run, that peaks at the band edges (±0.7 MHz), is gone by ±1.8 MHz and scales with the signal envelope. Its rms is 0.254·|b| on the data and 0.387·|b| on the preamble.
 - `--pa-mod-full --pa-mod-shaped` comes closer on the symbol histograms, but its broadband part has the wrong waveform, and it closes the regrowth and scatter gaps less well (see "Closest match to the real captures" in [`training_sets.md`](training_sets.md)).
 
-### 6. ISI (linear response after the PA)
+### 8. ISI (linear response after the PA)
 
 `y[n] = w[n] + Σ c_d·w[n − 5d]` over `d = −1, +1` symbols, with `c_d = A_d·exp(j2π·d·Δf·T)`, `T` = 1 µs. `A_d` is the fleet response (two complex taps per config); `Δf` is `isi_shift_khz`, drawn per run.
 
-### 7. Band ripple
+### 9. Band ripple
 
 Convolution with a 301-tap complex FIR, one per config, shared by the fleet.
-
-### 8. IQ imbalance
-
-**Model.** `I′ = g_I·I`, `Q′ = g_Q·(I·sin φ + Q·cos φ)`, with `g_I = 10^(a/40)`, `g_Q = 10^(−a/40)`, then rescaled to the same power. `a` is `iq_amp_db` and `φ` is `iq_phase_deg`, both drawn per run from the fleet.
-
-**Options.**
-
-- With `--per-radio-iq-phase` (77_433), `φ` is the radio's July mean plus a fleet run-to-run spread of 0.0028°, and the block is applied first, to the shaped burst, before blocks 2–7.
-  - That is where the I/Q modulator sits: the LO's phases (burst transient, phase noise), the PA and the linear response all come after it, so the image goes through them as the signal does. In the default position the image goes through their conjugate.
-  - In the default position the burst transient's phase turns the twins' image ratio by about 3° at 77_433 and 18° at 77_2400, and the amplitude imbalance leaks into the measured phase at 0.44° per dB at 77_433. With the block first, the leak is gone (−0.002° per dB).
-  - The radios' means differ by 0.007° (sd), and each radio's mean carries to the later session (r 0.76) and to the 40 MS/s session (r 0.98).
-  - With `--pa-gain77` the PA then acts on the burst with its image, as in the radio.
-- `--iq-at-modulator` uses the same position with the fleet draws.
-- `--iq-before-pa` puts the block on the PA input, after phase noise.
-- With either of these two, the normalisations after the block include the image, and the I/Q-path term (block 5) is built from the burst without it.
-
-### 9. TX LO leakage
-
-**Model.** `+ 10^(ℓ/20)·exp(j(θ + 2π·f_o·t))`, added before the carrier offset, so the tone sits `f_o` from it. `ℓ` (dBc) is per radio and drawn per run; `f_o` is a fleet constant per band (−0.54, −0.60, −1.19 Hz); `θ` is uniform per run.
-
-**On real captures.**
-
-- `θ`, measured against the signal at the run's first burst, is a fixed value per radio: it carries from July to the later session (circular r 0.83, 0.68, 0.83, 0.42 at 89_433, 89_2400, 77_433, 77_2400) and wanders 6–17° run to run, against 20–43° between radios.
-- On this receiver DC sits 15–23 dB below the leakage, and its phase stays uniform per run: it is added after the channel.
-- The null-tail tone reads 0.2–0.7 dB above the table level, plus a fixed part near −72 dBc (−59 dBc at 77_2400).
-
-**Options.**
-
-- `--leak-phase` draws `θ` per run from a Gaussian around each radio's value, with its measured spread. The centres are the real angles minus the generator's own offset (3–10°, the same for every radio), measured on twins built with `θ` = 0.
-- `--leak-tail-cal` injects the level read on real captures, so the tone reads as on real captures.
-- With `--leak-before-pa` the PA also acts on the leak: `D = s₀·g·(A(u + l) − A(u) − A(l))` is added to the burst, with `A` the PA of block 4, `u` the PA input at unit data power, `g` the PA's output rescale, and `l` the tone at the PA input, scaled by the DC gain of blocks 6, 7 and the normalisation so the tail reads as without the option.
-  - In the burst the DC is then `1 + 2b` times the tone.
-  - Where the gain-89 modulation is the gain step (89_915, 89_2400), the cross terms carry the step with the burst; the tone does not.
-  - The leak at the PA input does not see the phase noise or the burst transient.
 
 ### Channel (`--channel` only)
 
@@ -302,7 +317,7 @@ The [README](../README.md#known-limitations) lists every known limitation. These
 - **Measured before 2026-11-17 with the gain-step model:** the burst-to-burst deviation is 0.5–1 dB below real at gain 77 and 1–2.5 dB at gain 89, the gain-89 AM/AM droop is off by 0.2–0.35 dB, and within a run the per-symbol spread is about 8–9 % narrower than real throughout the gain-89 modulation cycle.
 - These still hold at 89_915 and 89_2400, where the model is unchanged. The default's wider SNR range masks the burst-to-burst part.
 - **At 89_433** the 2026-11-17 default closes the amplitude and phase scatter gaps to real July (−0.04 % and +0.03°, radios in the real order, r 0.97), and the burst-to-burst deviation from the run's mean burst matches real within 0.1 dB (−22.48 dB against −22.56 dB of the signal).
-- **Still short at 89_433:** the two parts that turn at twice the modulation rate are about 5 dB weak, and the phase width swings about twice as much as on real (block 5). The per-symbol spread figure has not been re-measured at 89_433.
+- **Still short at 89_433:** the two parts that turn at twice the modulation rate are about 5 dB weak, and the phase width swings about twice as much as on real (block 7). The per-symbol spread figure has not been re-measured at 89_433.
 
 ### The 89_433 cubic reads low
 

@@ -141,7 +141,9 @@ def main(argv=None):
             for radio, sess in sessions.items():
                 os.environ['SG_SESSION'] = sess.split('_')[-1]
                 try:
-                    prof, var = sd.profile_from_log(radio, c, continuous_pn=cont, fingerprint_only=False)
+                    # pinned to the IQ / leak order the curves were checked with (before 2026-12-06)
+                    prof, var = sd.profile_from_log(radio, c, continuous_pn=cont, fingerprint_only=False,
+                                                    iq_after_pa=True, leak_after_pa=True)
                 except SystemExit:               # generator guard, or no curve
                     continue
                 for seed in range(a.seeds):

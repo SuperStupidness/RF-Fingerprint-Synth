@@ -1,39 +1,52 @@
-"""IQ and leak placement relative to the PA (opt-in, 2026-12-05): --iq-before-pa, --iq-at-modulator, --leak-before-pa.
+"""IQ and leak placement relative to the PA. Default since 2026-12-06: the IQ block at the I/Q modulator, inverse-calibrated
+where the PA bends, and the leak entering the PA with the burst. --iq-after-pa --leak-after-pa: the earlier order.
 
 Maths. IQ block: add_iq_imbalance(x, A, phi) = mu x + nu conj(x), g_i = 10^(-A/40), g_q = 10^(A/40),
 p = sqrt((g_i^2 + g_q^2) / 2), mu = (g_i + g_q e^{j phi}) / 2p, nu = (g_i - g_q e^{-j phi}) / 2p (A = IQ_SIGN a).
 PA: A(w) = w + b|w|^2 w + b5|w|^4 w on w = x / s0, s0 = rms over the data portion, output rescaled to the input's rms.
-  --iq-before-pa: the IQ block on the PA input (after phase noise and the cubic-route transient, before the PA, the
-    I/Q-path term, ISI, settling and ripple). Every data-power normalisation after it is taken from the burst with its
-    image. The I/Q-path term is built from the image-free PA input (the baseband I/Q paths come before the modulator).
-  --iq-at-modulator: the --per-radio-iq-phase placement (first, on the shaped burst) with the fleet draws; the I/Q-path
-    term is built from the image-free burst carried alongside with its own normalisations.
-  --leak-before-pa: the PA's own cross terms on the leak, added to the burst; the output tone stays as before.
-    D = s0 g [A(u + l) - A(u) - A(l)], u = x / s0, g = 1 / rms_data(A(u)), l = ell / (s0 g),
-    ell = tone / G0, G0 = (1 + sum c_d) (sum rip_k) / n (DC gains of ISI and ripple, n the final normalisation),
-    so the in-burst DC over the tail tone is 1 + 2b (cubic, unit data power) and D = 0 wherever x = 0.
+  default IQ: first, on the shaped burst, as mu x + mu rho_m conj(x), rho_m from _iq_inverse: P rho_m + Q conj(rho_m) =
+    rho conj(alpha0), rho = nu / mu, P = <|t|^2 (1 + 2b|t|^2 + 3b5|t|^4)>, Q = <t^4 (b + 2b5|t|^2)>, alpha0 = <|t|^2 (1 +
+    b|t|^2 + b5|t|^4)> over the data portion of the unit burst t, so a widely linear reader (beta / conj(alpha)) reads
+    after the PA what it read with the block after the PA. Where b = b5 = 0: add_iq_imbalance, as --iq-at-modulator.
+  --iq-at-modulator: the same place, stored values as given. --iq-before-pa: on the PA input (after phase noise and the
+    cubic-route transient). The I/Q-path term is built from the image-free burst in both.
+  leak before the PA (default where the PA bends): the PA's own cross terms on the leak, added to the burst; the output
+    tone stays. D = s0 g [A(u + l) - A(u) - A(l)], u = x / s0, g = 1 / rms_data(A(u)), l = ell / (s0 g), ell = tone / G0,
+    G0 = (1 + sum c_d) (sum rip_k) / n, so the in-burst DC over the tail tone is 1 + 2b and D = 0 wherever x = 0.
     First order: D = (2b|u|^2 + 3 b5|u|^4) ell + (b u^2 + 2 b5 |u|^2 u^2) conj(ell); for b5 = 0 the remainder per
     sample is s0 g b (2u|l|^2 + l^2 conj(u)), at most 3 s0 g |b| |u| |l|^2.
-Named inputs and expected outputs:
+Named inputs and expected outputs (EARLIER = --iq-after-pa --leak-after-pa; each arm is compared with it):
   1 add_iq_imbalance on an SRRC QPSK burst (seed 1), A 0.5 dB, phi 3 deg: mu x + nu conj(x); rounding only
-  2 _pa(add_iq_imbalance(x)) with b -0.19+0.08j, b5 0 / 0.02-0.01j: s0_v A(v / s0_v) / rms_data(A(v / s0_v)) s0_v ... with
-    v = mu x + nu conj(x); rounding only
+  2 _pa(add_iq_imbalance(x)) with b -0.19+0.08j, b5 0 / 0.02-0.01j: the PA formula on v = mu x + nu conj(x); rounding only
   3 _pa_leak_terms, same x and PA, ell 0.01 e^{0.7j} times a 3 Hz rotation: the formula for D; rounding only.
     First-order remainder within 3 s0 g |b| |u| |l|^2 (b5 0). Zero exactly where x = 0, and everywhere when b = b5 = 0
-  4 profile keys only when on; any two IQ placements together stop; the CLI pairs run or stop
-  5 2 runs x 2 bursts at 89_433, 89_915, 89_2400, each flag: every ground-truth field equal to the default's
-  6 the transmitted bursts (add_cfo's input): bit-equal to the default's from DATA_END + 200 on; the capture from
-    DATA_END + 520 to BURST_SPACING - 330 of each slot (past the receive filter's reach, the gap included) within
-    1e-6 of the data rms (complex64 rounding and the AWGN scale)
-  7 --iq-before-pa, 89_433: _pa's input is add_iq_imbalance of the default's; the I/Q-path term (first _isi_wave call)
-    equal to the default's within 4 |nu| |m2| (the PA rescale sees the image power), m2 = mean x^2 / mean |x|^2
-  8 --iq-before-pa, 77_433 (b = 0), ISI taps 0, ripple and transient off, leak off: tx_on rho = tx_off, rho =
+  4 _iq_inverse: the 2x2 equation holds to rounding (moments retyped). Through _pa, the reader beta / conj(alpha) on
+    the data portion reads the calibrated block as the block after the PA within 2(|b| + 2|b5|)(|<t^2>| + |rho|)|rho|
+    (every neglected term carries the PA's bend times rho and either the burst's own <t^2> or rho); the uncalibrated
+    block is more than 5 times that far off
+  5 profile keys: default iq_at_modulator, iq_inverse_cal, leak_before_pa where the PA bends (gain 89; gain 77 with
+    --pa-gain77), iq_at_modulator alone at b = 0; the opt-outs write their own keys; two IQ places or two leak places
+    stop; the CLI runs or stops the same way
+  6 2 runs x 2 bursts at 89_433, 89_915, 89_2400, each arm: every ground-truth field equal to EARLIER's, the default
+    adding iq_mod_image_re / _im (the calibrated ratio) on every run
+  7 the transmitted bursts (add_cfo's input): bit-equal to EARLIER's from DATA_END + 200 on; the capture from
+    DATA_END + 520 to BURST_SPACING - 330 of each slot within 1e-6 of the data rms (complex64 rounding, the AWGN scale)
+  8 --iq-before-pa, 89_433: _pa's input is add_iq_imbalance of EARLIER's; the I/Q-path term (first _isi_wave call)
+    equal to EARLIER's within 4 |nu| |m2| (the PA rescale sees the image power), m2 = mean x^2 / mean |x|^2
+  9 --iq-before-pa, 77_433 (b = 0), ISI taps 0, ripple and transient off, leak off: tx_on rho = tx_off, rho =
     rms_data(mu x + nu conj(x)); rounding only. Blocks on: after a least-squares real scale,
     |tx_on c - tx_off| <= |nu| ||H - conj(H)||_1 max|x| + 1e-9, H = ripple * ISI composite FIR
-  9 --iq-at-modulator: add_iq_imbalance once per run on the shaped burst; the I/Q-path term as in 7
- 10 --leak-before-pa, 89_433, IQ 0, blocks off (ISI taps 0, ripple off) and on (the run's taps, the ripple FIR):
+ 10 --iq-at-modulator: add_iq_imbalance once per run on the shaped burst; the I/Q-path term as in 8. Default at 89_433:
+    no add_iq_imbalance call; _iq_inverse once per run with rho = nu / mu, the run's b and the profile's b5, its result
+    in the ground truth; the PA input is v / rms_data(v), v = mu o + mu rho_m o conj(x) / x, with o EARLIER's PA input
+    and x the unit burst (complex64 rounding); the I/Q-path term as in 8
+ 11 default at 77_433 (b = 0), leak off, every linear block on (transient, phase noise, ISI, ripple): with o EARLIER's
+    PA input and x the unit burst, the default's add_cfo input is lin(v) / rms_data(lin(v)), v = mu o + nu o conj(x) / x
+    (the image meets the LO phases and the receive-side response H as the signal does), lin = ISI then ripple; rounding
+    only. EARLIER's is add_iq_imbalance(lin(o) / rms_data(lin(o)))
+ 12 leak before the PA, 89_433, IQ 0, blocks off (ISI taps 0, ripple off) and on (the run's taps, the ripple FIR):
     tx_on - tx_off = H(D) / n, H the ISI then ripple, n = rms_data(H(PA output)), ell = tone / G0; rounding only
-  (bit identity off: every case in regression_hashes.json, three of them recorded before the change)
+  (bit identity of EARLIER with the output before 2026-12-06: every case in regression_hashes.json)
     python -m pytest -q github_generator/tests/test_order_flags.py
 """
 import contextlib
@@ -50,10 +63,17 @@ import scipy.signal
 
 G = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(G))
+sys.path.insert(0, str(G / "tests"))
 import synth_dataset as sd  # noqa: E402
+import test_regression as tr  # noqa: E402
 
 DS, DE = sd.DATA_START, sd.DATA_END
-FLAGS = ("iq_before_pa", "iq_at_modulator", "leak_before_pa")
+EARLIER = {"iq_after_pa": True, "leak_after_pa": True}                 # the order before 2026-12-06
+ARMS = {"iq_before_pa": {"iq_before_pa": True, "leak_after_pa": True},
+        "iq_at_modulator": {"iq_at_modulator": True, "leak_after_pa": True},
+        "leak_before_pa": {"iq_after_pa": True},
+        "default": {}}
+NEW_TRUTH = ("iq_mod_image_re", "iq_mod_image_im")
 
 
 def _quiet(f, *a, **k):
@@ -87,6 +107,10 @@ def _A(w, b, b5):
     return w + b * a2 * w + b5 * a2 ** 2 * w
 
 
+def _pa_par(b, b5):
+    return {"kind": "cubic", "b_re": b.real, "b_im": b.imag, "b5": b5, "A": 1e6, "p": 3.0}
+
+
 B, B5S = -0.19 + 0.08j, (0j, 0.02 - 0.01j)
 
 
@@ -95,6 +119,7 @@ def test_iq_map_closed_form():
     mu, nu = _mu_nu(0.5, 3.0)
     # add_iq_imbalance = mu x + nu conj(x), (mu, nu) from the block's own gains and power scale; rounding only
     np.testing.assert_allclose(sd.add_iq_imbalance(x, 0.5, 3.0), mu * x + nu * np.conj(x), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(sd._iq_mu_nu(0.5, 3.0), (mu, nu), rtol=0, atol=1e-15)
 
 
 @pytest.mark.parametrize("b5", B5S)
@@ -104,10 +129,9 @@ def test_pa_after_iq_closed_form(b5):
     v = mu * x + nu * np.conj(x)
     s0 = _rms(v)
     a = _A(v / s0, B, b5)
-    want = s0 * a / _rms(a)
-    pa = {"kind": "cubic", "b_re": B.real, "b_im": B.imag, "b5": b5, "A": 1e6, "p": 3.0}
-    # s0_v A(v / s0_v) / rms_data(A(v / s0_v)), v = mu x + nu conj(x); rounding only (complex128)
-    np.testing.assert_allclose(sd._pa(sd.add_iq_imbalance(x, 0.5, 3.0), pa), want, rtol=0, atol=1e-12)
+    # s0_v A(v / s0_v) / rms_data(A(v / s0_v)) s0_v, v = mu x + nu conj(x); rounding only (complex128)
+    np.testing.assert_allclose(sd._pa(sd.add_iq_imbalance(x, 0.5, 3.0), _pa_par(B, b5)), s0 * a / _rms(a),
+                               rtol=0, atol=1e-12)
 
 
 def _ell(scale=1.0):
@@ -118,25 +142,23 @@ def _ell(scale=1.0):
 @pytest.mark.parametrize("b5", B5S)
 def test_leak_terms_closed_form(b5):
     x, ell = 0.8 * _burst(), _ell()
-    pa = {"kind": "cubic", "b_re": B.real, "b_im": B.imag, "b5": b5, "A": 1e6, "p": 3.0}
     s0 = _rms(x)
     u = x / s0
     g = 1 / _rms(_A(u, B, b5))
     lh = ell / (s0 * g)
     # D = s0 g [A(u + l) - A(u) - A(l)], l = ell / (s0 g); rounding only (complex128). This retypes the definition, so
     # it pins it; the independent evidence is the first-order test and the in-chain test below
-    np.testing.assert_allclose(sd._pa_leak_terms(x, pa, ell), s0 * g * (_A(u + lh, B, b5) - _A(u, B, b5) - _A(lh, B, b5)),
-                               rtol=0, atol=1e-15)
+    np.testing.assert_allclose(sd._pa_leak_terms(x, _pa_par(B, b5), ell),
+                               s0 * g * (_A(u + lh, B, b5) - _A(u, B, b5) - _A(lh, B, b5)), rtol=0, atol=1e-15)
 
 
 def test_leak_terms_first_order():
     x, ell = 0.8 * _burst(), _ell()
-    pa = {"kind": "cubic", "b_re": B.real, "b_im": B.imag, "b5": 0j, "A": 1e6, "p": 3.0}
     s0 = _rms(x)
     u = x / s0
     g = 1 / _rms(_A(u, B, 0j))
     lh = ell / (s0 * g)
-    d = sd._pa_leak_terms(x, pa, ell)
+    d = sd._pa_leak_terms(x, _pa_par(B, 0j), ell)
     fo = 2 * B * np.abs(u) ** 2 * ell + B * u ** 2 * np.conj(ell)
     # remainder s0 g b (2u|l|^2 + l^2 conj(u)): at most 3 s0 g |b| |u| |l|^2 per sample (+ rounding)
     assert np.all(np.abs(d - fo) <= 3 * s0 * g * abs(B) * np.abs(u) * np.abs(lh) ** 2 + 1e-15)
@@ -149,86 +171,139 @@ def test_leak_terms_first_order():
 def test_leak_terms_zero():
     x, ell = _burst(), _ell()
     x[DE + 200:] = 0
-    pa = {"kind": "cubic", "b_re": B.real, "b_im": B.imag, "b5": 0.02 - 0.01j, "A": 1e6, "p": 3.0}
-    d = sd._pa_leak_terms(x, pa, ell)
-    assert np.all(d[DE + 200:] == 0)
+    pa = _pa_par(B, 0.02 - 0.01j)
+    assert np.all(sd._pa_leak_terms(x, pa, ell)[DE + 200:] == 0)
     assert np.all(sd._pa_leak_terms(x, dict(pa, b_re=0.0, b_im=0.0, b5=0j), ell) == 0)
 
 
+@pytest.mark.parametrize("b5", B5S)
+def test_iq_inverse_solve(b5):
+    t = _burst()
+    w = t[DS:DE]
+    a2 = np.abs(w) ** 2
+    P = np.mean(a2 * (1 + 2 * B * a2 + 3 * b5 * a2 ** 2))
+    Q = np.mean(w ** 4 * (B + 2 * b5 * a2))
+    a0 = np.mean(a2 * (1 + B * a2 + b5 * a2 ** 2))
+    rho = 6e-3 * np.exp(0.9j)
+    rm = sd._iq_inverse(rho, 3.7 * t, B, b5)                      # any input scale
+    # P rho_m + Q conj(rho_m) = rho conj(alpha0); rounding only
+    assert abs(P * rm + Q * np.conj(rm) - rho * np.conj(a0)) <= 1e-15
+    assert sd._iq_inverse(rho, t, 0j, 0j) == pytest.approx(rho, abs=1e-17)
+
+
+def _read(y, t):
+    """Widely linear reader on the data portion: beta / conj(alpha), alpha = <y, t>, beta = <y, conj(t)>."""
+    w, v = t[DS:DE], y[DS:DE]
+    return np.vdot(np.conj(w), v) / np.conj(np.vdot(w, v))
+
+
+@pytest.mark.parametrize("b5", B5S)
+@pytest.mark.parametrize("b", [B, -0.0132 + 0.0067j])
+@pytest.mark.parametrize("A,ph", [(-0.08, 0.6), (0.5, 3.0), (-0.004, 0.03)])
+def test_iq_inverse_reads_as_stored(b, b5, A, ph):
+    t = _burst()
+    mu, nu = _mu_nu(A, ph)
+    rho = nu / mu
+    pa = _pa_par(b, b5)
+    post = _read(sd.add_iq_imbalance(sd._pa(t, pa), A, ph), t)              # the block after the PA
+    rm = sd._iq_inverse(rho, t, b, b5)
+    cal = _read(sd._pa(mu * t + mu * rm * np.conj(t), pa), t)              # first, calibrated
+    raw = _read(sd._pa(sd.add_iq_imbalance(t, A, ph), pa), t)               # first, as given
+    tol = 2 * (abs(b) + 2 * abs(b5)) * (abs(np.mean(t[DS:DE] ** 2)) + abs(rho)) * abs(rho)
+    assert abs(cal - post) <= tol
+    assert abs(raw - post) > 5 * tol
+
+
 def test_profile_keys_and_stops():
-    for f in FLAGS:
-        prof, _ = _prof("30BF779", "89_433", **{f: True})
-        assert prof[f] is True
-    prof, _ = _prof("30BF779", "89_433")
-    assert not any(f in prof for f in FLAGS)
-    with pytest.raises(SystemExit, match="IQ block"):
-        _prof("30BF779", "89_433", iq_before_pa=True, iq_at_modulator=True)
-    with pytest.raises(SystemExit, match="IQ block"):
-        _prof("30BF779", "77_433", iq_before_pa=True, per_radio_iq_phase=True)
-    with pytest.raises(SystemExit, match="IQ block"):
-        _prof("30BF779", "77_433", iq_at_modulator=True, per_radio_iq_phase=True)
+    keys = ("iq_at_modulator", "iq_inverse_cal", "leak_before_pa", "iq_before_pa", "iq_after_pa", "leak_after_pa")
+
+    def on(radio, cfg, **kw):
+        prof, _ = _prof(radio, cfg, **kw)
+        return {k for k in keys if prof.get(k)}
+    full = {"iq_at_modulator", "iq_inverse_cal", "leak_before_pa"}
+    assert on("30BF779", "89_433") == full
+    assert on("30BF779", "77_433") == {"iq_at_modulator"}                 # b = 0: the PA bends nothing
+    assert on("30BF779", "77_433", pa_77=True) == full
+    assert on("30BF779", "89_433", **EARLIER) == set(EARLIER)
+    assert on("30BF779", "89_433", iq_at_modulator=True) == {"iq_at_modulator", "leak_before_pa"}
+    assert on("30BF779", "89_433", iq_before_pa=True) == {"iq_before_pa", "leak_before_pa"}
+    assert on("30BF779", "89_433", leak_before_pa=True) == full
+    for kw in ({"iq_before_pa": True, "iq_at_modulator": True}, {"iq_after_pa": True, "iq_before_pa": True},
+               {"iq_after_pa": True, "iq_at_modulator": True}):
+        with pytest.raises(SystemExit, match="IQ block"):
+            _prof("30BF779", "89_433", **kw)
+    for kw in ({"iq_before_pa": True, "per_radio_iq_phase": True}, {"iq_at_modulator": True, "per_radio_iq_phase": True},
+               {"iq_after_pa": True, "per_radio_iq_phase": True}):
+        with pytest.raises(SystemExit, match="IQ block"):
+            _prof("30BF779", "77_433", **kw)
+    with pytest.raises(SystemExit, match="two places"):
+        _prof("30BF779", "89_433", leak_before_pa=True, leak_after_pa=True)
 
 
 def test_cli_pairs():
     env = dict(os.environ, MKL_NUM_THREADS="1")
     base = [sys.executable, str(G / "synth_dataset.py"), "--radio", "30BF779", "--runs", "1", "--dry-run"]
-    runs = [["--config", "89_433", "--leak-before-pa", "--leak-tail-cal", "--leak-phase", "--pa-quintic"],
+    runs = [["--config", "89_433", "--leak-tail-cal", "--leak-phase", "--pa-quintic"],
+            ["--config", "89_433", "--iq-after-pa", "--leak-after-pa"],
             ["--config", "77_433", "--leak-before-pa", "--pa-gain77", "--iq-before-pa"],
             ["--config", "89_2400", "--iq-at-modulator", "--leak-before-pa"]]
     for a in runs:
         r = subprocess.run([*base, *a], env=env, capture_output=True, text=True, check=False)
         assert r.returncode == 0, (a, r.stderr[-2000:])
-    for a in (["--config", "89_433", "--iq-before-pa", "--iq-at-modulator"],
-              ["--config", "77_433", "--iq-at-modulator", "--per-radio-iq-phase"]):
+    for a, msg in ((["--config", "89_433", "--iq-before-pa", "--iq-at-modulator"], "IQ block"),
+                   (["--config", "77_433", "--iq-after-pa", "--per-radio-iq-phase"], "IQ block"),
+                   (["--config", "89_433", "--leak-before-pa", "--leak-after-pa"], "two places")):
         r = subprocess.run([*base, *a], env=env, capture_output=True, text=True, check=False)
-        assert r.returncode != 0 and "IQ block" in (r.stdout + r.stderr), a
+        assert r.returncode != 0 and msg in (r.stdout + r.stderr), a
 
 
-def test_leak_before_pa_b0_is_default(tmp_path):
-    """At b = 0 (77_433 default) --leak-before-pa adds exactly nothing: the stored default hashes (profile.json less the
-    option's own key)."""
-    sys.path.insert(0, str(G / "tests"))
-    import test_regression as tr
+def test_leak_place_b0_is_default(tmp_path):
+    """At b = 0 (77_433) the leak's place changes nothing: --leak-before-pa and --leak-after-pa both give the stored
+    default hashes (profile.json less --leak-after-pa's own key)."""
     c = tr.STORED["cases"]["default_77_433_3_bursts"]
-    got = tr.run_hashes([*c["args"], "--leak-before-pa"], tmp_path / "on", drop="leak_before_pa")
-    assert got == c["current"]
+    assert tr.run_hashes([*c["args"], "--leak-before-pa"], tmp_path / "on") == c["current"]
+    assert tr.run_hashes([*c["args"], "--leak-after-pa"], tmp_path / "off", drop="leak_after_pa") == c["current"]
 
 
 @pytest.mark.parametrize("cfg", ["89_433", "89_915", "89_2400"])
-@pytest.mark.parametrize("flag", FLAGS)
-def test_no_draw_moves(cfg, flag, tmp_path):
+@pytest.mark.parametrize("arm", list(ARMS))
+def test_no_draw_moves(cfg, arm, tmp_path):
     out = []
-    for on in (False, True):
-        prof, var = _prof("30BF779", cfg, **({flag: True} if on else {}))
-        d = _quiet(sd.generate, prof, var, 2, 2, str(tmp_path / str(on)), seed=7, verbose=False)
+    for kw in (EARLIER, ARMS[arm]):
+        prof, var = _prof("30BF779", cfg, **kw)
+        d = _quiet(sd.generate, prof, var, 2, 2, str(tmp_path / str(len(out))), seed=7, verbose=False)
         out.append(json.loads((d / "ground_truth.json").read_text()))
+    added = [{k: r.pop(k) for k in NEW_TRUTH if k in r} for r in out[1]]
     assert out[0] == out[1]
+    assert all(len(a) == (2 if arm == "default" else 0) for a in added)
 
 
-def _record(monkeypatch, name, keep=0):
+def _record(monkeypatch, name, keep=0, ret=False):
     seen = []
     f0 = getattr(sd, name)
 
     def f(*a, **k):
-        seen.append(np.array(a[keep]))
-        return f0(*a, **k)
+        y = f0(*a, **k)
+        seen.append((a, y) if ret else np.array(a[keep]))
+        return y
     monkeypatch.setattr(sd, name, f)
     return seen
 
 
-def _run(monkeypatch, prof, var, n=2, names=("add_cfo",)):
-    rec = {nm: _record(monkeypatch, nm) for nm in names}
+def _run(monkeypatch, prof, var, n=2, names=("add_cfo",), ret=()):
+    rec = {nm: _record(monkeypatch, nm, ret=nm in ret) for nm in names}
     tx, rx, p = _quiet(sd.synth_run, prof, var, np.random.default_rng(3), {}, n)
     monkeypatch.undo()
     rec["rx"] = np.asarray(rx, complex)
+    rec["tx"] = np.asarray(tx, complex)
     return rec, rx, p
 
 
 @pytest.mark.parametrize("cfg", ["89_433", "89_2400"])
-@pytest.mark.parametrize("flag", FLAGS)
-def test_outside_burst_unchanged(cfg, flag, monkeypatch):
-    r0, _, _ = _run(monkeypatch, *_prof("30BF779", cfg))
-    r1, _, _ = _run(monkeypatch, *_prof("30BF779", cfg, **{flag: True}))
+@pytest.mark.parametrize("arm", list(ARMS))
+def test_outside_burst_unchanged(cfg, arm, monkeypatch):
+    r0, _, _ = _run(monkeypatch, *_prof("30BF779", cfg, **EARLIER))
+    r1, _, _ = _run(monkeypatch, *_prof("30BF779", cfg, **ARMS[arm]))
     a0, a1 = r0["add_cfo"], r1["add_cfo"]
     assert len(a0) == len(a1) == 2
     for x0, x1 in zip(a0, a1):
@@ -247,21 +322,25 @@ def _iq_term(rec):
     return rec["_isi_wave"][0]                    # at 89_433 the I/Q-path term goes through the ISI first
 
 
-def test_iq_before_pa_placement(monkeypatch):
-    names = ("_pa", "_isi_wave", "add_iq_imbalance")
-    r0, _, p = _run(monkeypatch, *_prof("30BF779", "89_433"), names=names)
-    r1, _, _ = _run(monkeypatch, *_prof("30BF779", "89_433", iq_before_pa=True), names=names)
-    A, ph = sd.IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"]
-    for x0, x1 in zip(r0["_pa"], r1["_pa"]):
-        # the PA's input is the default's PA input through the IQ block; rounding only
-        np.testing.assert_allclose(x1, sd.add_iq_imbalance(x0, A, ph), rtol=0, atol=1e-13)
-    assert len(r1["add_iq_imbalance"]) == len(r1["_pa"])             # once per burst, on the PA input
-    _, nu = _mu_nu(A, ph)
+def _iq_term_close(r0, r1, p):
+    _, nu = _mu_nu(sd.IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
     x = r0["_pa"][0]
     m2 = abs(np.sum(x[DS:DE] ** 2) / np.sum(np.abs(x[DS:DE]) ** 2))
     v0, v1 = _iq_term(r0), _iq_term(r1)
     # image-free source; only the PA rescale sees the image power: relative 4|nu||m2| + rounding
     assert np.max(np.abs(v1 - v0)) <= (4 * abs(nu) * m2 + 1e-12) * np.max(np.abs(v0))
+
+
+def test_iq_before_pa_placement(monkeypatch):
+    names = ("_pa", "_isi_wave", "add_iq_imbalance")
+    r0, _, p = _run(monkeypatch, *_prof("30BF779", "89_433", **EARLIER), names=names)
+    r1, _, _ = _run(monkeypatch, *_prof("30BF779", "89_433", **ARMS["iq_before_pa"]), names=names)
+    A, ph = sd.IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"]
+    for x0, x1 in zip(r0["_pa"], r1["_pa"]):
+        # the PA's input is the earlier PA input through the IQ block; rounding only
+        np.testing.assert_allclose(x1, sd.add_iq_imbalance(x0, A, ph), rtol=0, atol=1e-13)
+    assert len(r1["add_iq_imbalance"]) == len(r1["_pa"])             # once per burst, on the PA input
+    _iq_term_close(r0, r1, p)
 
 
 def _linear_only(prof, var):
@@ -277,8 +356,9 @@ def _no_leak(prof, var):
 
 
 def test_iq_before_pa_b0_blocks_off(monkeypatch):
-    r0, _, p = _run(monkeypatch, *_no_leak(*_linear_only(*_prof("30BF779", "77_433"))), names=("add_cfo", "_pa"))
-    r1, _, _ = _run(monkeypatch, *_no_leak(*_linear_only(*_prof("30BF779", "77_433", iq_before_pa=True))),
+    r0, _, p = _run(monkeypatch, *_no_leak(*_linear_only(*_prof("30BF779", "77_433", **EARLIER))),
+                    names=("add_cfo", "_pa"))
+    r1, _, _ = _run(monkeypatch, *_no_leak(*_linear_only(*_prof("30BF779", "77_433", **ARMS["iq_before_pa"]))),
                     names=("add_cfo", "_pa"))
     mu, nu = _mu_nu(sd.IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
     for x, t0, t1 in zip(r0["_pa"], r0["add_cfo"], r1["add_cfo"]):
@@ -287,18 +367,24 @@ def test_iq_before_pa_b0_blocks_off(monkeypatch):
         np.testing.assert_allclose(t1 * rho, t0, rtol=0, atol=1e-12)
 
 
-def test_iq_before_pa_b0_blocks_on(monkeypatch):
-    prof, var = _no_leak(*_prof("30BF779", "77_433"))
-    r0, _, p = _run(monkeypatch, prof, var, names=("add_cfo", "_pa"))
-    r1, _, _ = _run(monkeypatch, *_no_leak(*_prof("30BF779", "77_433", iq_before_pa=True)), names=("add_cfo", "_pa"))
-    _, nu = _mu_nu(sd.IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
+def _taps_rip(prof, p):
     taps = sd._isi_taps_from_shift([complex(a, b) for a, b in prof["isi_base"]], p["isi_shift_khz"])
+    return taps, np.array([complex(a, b) for a, b in prof["ripple_fir"]])
+
+
+def test_iq_before_pa_b0_blocks_on(monkeypatch):
+    prof, var = _no_leak(*_prof("30BF779", "77_433", **EARLIER))
+    r0, _, p = _run(monkeypatch, prof, var, names=("add_cfo", "_pa"))
+    r1, _, _ = _run(monkeypatch, *_no_leak(*_prof("30BF779", "77_433", **ARMS["iq_before_pa"])),
+                    names=("add_cfo", "_pa"))
+    _, nu = _mu_nu(sd.IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
+    taps, rip = _taps_rip(prof, p)
     isi = np.zeros(2 * sd.SPS * max(abs(d) for d in prof["isi_taps"]["lags"]) + 1, complex)
     c0 = (isi.size - 1) // 2
     isi[c0] = 1
     for c, d in zip(taps, prof["isi_taps"]["lags"]):
         isi[c0 + d * sd.SPS] += c
-    h = np.convolve(isi, np.array([complex(a, b) for a, b in prof["ripple_fir"]]))
+    h = np.convolve(isi, rip)
     l1 = np.sum(np.abs(h - np.conj(h)))
     for x, t0, t1 in zip(r0["_pa"], r0["add_cfo"], r1["add_cfo"]):
         c = np.real(np.vdot(t1[DS:DE], t0[DS:DE]) / np.vdot(t1[DS:DE], t1[DS:DE]))
@@ -308,14 +394,51 @@ def test_iq_before_pa_b0_blocks_on(monkeypatch):
 
 def test_iq_at_modulator(monkeypatch):
     names = ("_isi_wave", "add_iq_imbalance", "_pa")
-    r0, _, p = _run(monkeypatch, *_prof("30BF779", "89_433"), names=names)
-    r1, _, _ = _run(monkeypatch, *_prof("30BF779", "89_433", iq_at_modulator=True), names=names)
+    r0, _, p = _run(monkeypatch, *_prof("30BF779", "89_433", **EARLIER), names=names)
+    r1, _, _ = _run(monkeypatch, *_prof("30BF779", "89_433", **ARMS["iq_at_modulator"]), names=names)
     assert len(r1["add_iq_imbalance"]) == 1                          # once per run, on the shaped burst
-    _, nu = _mu_nu(sd.IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
-    x = r0["_pa"][0]
-    m2 = abs(np.sum(x[DS:DE] ** 2) / np.sum(np.abs(x[DS:DE]) ** 2))
-    v0, v1 = _iq_term(r0), _iq_term(r1)
-    assert np.max(np.abs(v1 - v0)) <= (4 * abs(nu) * m2 + 1e-12) * np.max(np.abs(v0))
+    _iq_term_close(r0, r1, p)
+
+
+def test_default_iq_calibrated(monkeypatch):
+    prof, var = _prof("30BF779", "89_433")
+    names = ("_isi_wave", "add_iq_imbalance", "_pa", "_iq_inverse")
+    r0, _, p0 = _run(monkeypatch, *_prof("30BF779", "89_433", **EARLIER), names=names)
+    r1, _, p = _run(monkeypatch, prof, var, names=names, ret=("_iq_inverse",))
+    assert len(r1["add_iq_imbalance"]) == 0 and len(r1["_iq_inverse"]) == 1          # once per run
+    (rho, x, b, b5), rm = r1["_iq_inverse"][0]
+    mu, nu = _mu_nu(sd.IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
+    assert rho == pytest.approx(nu / mu, abs=1e-15)
+    assert b == complex(p["pa_b_re"], p["pa_b_im"]) and b5 == complex(prof.get("pa_b5_re", 0), prof.get("pa_b5_im", 0))
+    assert (p["iq_mod_image_re"], p["iq_mod_image_im"]) == (rm.real, rm.imag)
+    np.testing.assert_allclose(x[DS:DE] / _rms(x), r1["tx"][DS:DE], rtol=0, atol=1e-6)  # the unit burst (tx: complex64)
+    # the PA input: EARLIER's (o = LO x, normalised) with the calibrated image, mu o + mu rho_m o conj(x) / x
+    t = r0["tx"]
+    ratio = np.divide(np.conj(t), t, out=np.zeros_like(t), where=t != 0)
+    for o, y in zip(r0["_pa"], r1["_pa"]):
+        v = mu * o + mu * rm * o * ratio
+        np.testing.assert_allclose(y, v / _rms(v), rtol=0, atol=1e-6)
+    _iq_term_close(r0, r1, p0)
+
+
+def test_default_b0_closed_form(monkeypatch):
+    """Item 11: at b = 0 the default differs from EARLIER only by where the image meets the linear blocks."""
+    prof, var = _no_leak(*_prof("30BF779", "77_433", **EARLIER))
+    r0, _, p = _run(monkeypatch, prof, var, names=("add_cfo", "_pa", "add_iq_imbalance"))
+    r1, _, _ = _run(monkeypatch, *_no_leak(*_prof("30BF779", "77_433")), names=("add_cfo", "_pa"))
+    mu, nu = _mu_nu(sd.IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
+    taps, rip = _taps_rip(prof, p)
+
+    def lin(w):
+        return np.convolve(sd._isi_wave(w, taps, prof["isi_taps"]["lags"]), rip, mode="same")
+    x = r0["tx"]
+    ratio = np.divide(np.conj(x), x, out=np.zeros_like(x), where=x != 0)
+    for o, t0, t1, i0 in zip(r0["_pa"], r0["add_cfo"], r1["add_cfo"], r0["add_iq_imbalance"]):
+        v = lin(mu * o + nu * o * ratio)
+        np.testing.assert_allclose(t1, v / _rms(v), rtol=0, atol=1e-6)        # x is complex64: 1e-7 relative
+        w = lin(o)
+        np.testing.assert_allclose(i0, w / _rms(w), rtol=0, atol=1e-12)        # EARLIER: the IQ block's input
+        assert np.max(np.abs(t1 - t0)) > 10 * 1e-6                             # and the two differ
 
 
 @pytest.mark.parametrize("blocks", [False, True])
@@ -326,9 +449,9 @@ def test_leak_before_pa_in_chain(blocks, monkeypatch):
             prof, var = _linear_only(prof, var)
         var = dict(var, iq_amp_db={"kind": "fixed"}, iq_phase_deg={"kind": "fixed"})
         return dict(prof, iq_amp_db=0.0, iq_phase_deg=0.0), var
-    prof, var = setup()
+    prof, var = setup(**EARLIER)
     r0, _, p = _run(monkeypatch, prof, var, names=("add_cfo", "_pa"))
-    r1, _, _ = _run(monkeypatch, *setup(leak_before_pa=True), names=("add_cfo", "_pa"))
+    r1, _, _ = _run(monkeypatch, *setup(**ARMS["leak_before_pa"]), names=("add_cfo", "_pa"))
     b = complex(p["pa_b_re"], p["pa_b_im"])
     b5 = complex(prof.get("pa_b5_re", 0.0), prof.get("pa_b5_im", 0.0))
     lags = prof["isi_taps"]["lags"]
