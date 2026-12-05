@@ -6,12 +6,12 @@ real only | raw IQ | mean | 0.7583 | 0.7000
 real only | residual | 0 | 1.0000 | 1.0000
 real only | residual | 1 | 1.0000 | 1.0000
 real only | residual | mean | 1.0000 | 1.0000
-synthetic only | raw IQ | 0 | 0.8250 | 0.7833
-synthetic only | raw IQ | 1 | 0.7667 | 0.7375
-synthetic only | raw IQ | mean | 0.7958 | 0.7604
-synthetic only | residual | 0 | 0.9917 | 0.9917
-synthetic only | residual | 1 | 0.9833 | 0.9875
-synthetic only | residual | mean | 0.9875 | 0.9896
-real + synthetic | raw IQ | 0 | 0.8750 | 0.8042
-real + synthetic | raw IQ | 1 | 0.8500 | 0.8000
-real + synthetic | raw IQ | mean | 0.8625 | 0.8021
+synthetic only | raw IQ | 0 | 0.8000 | 0.7708
+synthetic only | raw IQ | 1 | 0.8750 | 0.8125
+synthetic only | raw IQ | mean | 0.8375 | 0.7917
+synthetic only | residual | 0 | 1.0000 | 0.9875
+synthetic only | residual | 1 | 0.9917 | 0.9917
+synthetic only | residual | mean | 0.9958 | 0.9896
+real + synthetic | raw IQ | 0 | 0.8583 | 0.8000
+real + synthetic | raw IQ | 1 | 0.7917 | 0.7375
+real + synthetic | raw IQ | mean | 0.8250 | 0.7688

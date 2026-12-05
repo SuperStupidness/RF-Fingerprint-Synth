@@ -7,7 +7,7 @@ pip install -r classifier_repro/requirements.txt
 python classifier_repro/reproduce_classifier_table.py --assets ASSETS
 ```
 
-`ASSETS` is the folder that holds the two archives of the [classifier-repro-v1 release](https://github.com/SuperStupidness/RF-Fingerprint-Synth/releases/tag/classifier-repro-v1), unpacked (1.4 GB). It holds the trained networks and the real bursts they are scored on.
+`ASSETS` is the folder that holds `classifier_checkpoints_v2.zip` and `classifier_eval_bursts_89_433.zip` of the [classifier-repro-v2 release](https://github.com/SuperStupidness/RF-Fingerprint-Synth/releases/tag/classifier-repro-v2), unpacked (1.4 GB). It holds the trained networks and the real bursts they are scored on.
 
 The script runs on a CPU in about 40 minutes with four threads and needs about 3 GB of memory. `--smoke` runs the whole pipeline in seconds on made-up data.
 
@@ -31,6 +31,10 @@ The script runs on a CPU in about 40 minutes with four threads and needs about 3
 | `<radio>_run.npy` | the run number of each burst |
 | `<radio>_tx.npy` | the transmitted burst of each run, used for the residual input |
 | `<radio>_txrun.npy` | the run number of each transmitted burst |
+
+**`heldout_data_89_433.zip` (49 MB): the generator data behind the synthetic sets.** The script does not need it. It is the generator's data folder refitted on the training runs only (runs 1–10 and 21–90); the synthetic bursts the networks were trained on were generated from it, with `SG_DATA_DIR` pointing to the unpacked folder. Each refitted file has a `.provenance.json` beside it that names its inputs and runs.
+
+The first version of the table, with the generator fitted on the whole session, is commit `64415a9` with the [classifier-repro-v1 release](https://github.com/SuperStupidness/RF-Fingerprint-Synth/releases/tag/classifier-repro-v1).
 
 ## What the script does
 

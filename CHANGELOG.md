@@ -33,6 +33,17 @@ The options add up: output from before an earlier date also needs every option d
 
 Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured.
 
+## 2026-12-06 (second update)
+
+The default output and the shipped data are unchanged. The radio identification table now uses synthetic bursts from a fit without the test runs.
+
+### Changed
+
+- Radio identification table: the generator values behind the synthetic bursts were refitted on runs 1–10 and 21–90, without the test runs 91–100. Trained on synthetic bursts only, the network assigns 79 % of the real test runs to the right radio (24 radios), against 70 % for real captures only; real + synthetic gives 77 %. The first version gave 76 % and 80 %. The networks trained on real captures only are unchanged. The README's Limits list what still rests on the whole session.
+- `classifier_repro/`: `assets_md5.txt`, `expected_table.txt` and `expected_picks.csv` replaced for the new networks.
+- The release `classifier-repro-v2` holds `classifier_checkpoints_v2.zip`, the real bursts archive unchanged from `classifier-repro-v1`, and `heldout_data_89_433.zip`, the refitted data folder, which the generator reads when `SG_DATA_DIR` points to it.
+- The first version of the table is commit `64415a9` with the release `classifier-repro-v1`.
+
 ## 2026-12-06
 
 The default output is unchanged. This version adds a package that reproduces the README's radio-identification table.
