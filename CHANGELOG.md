@@ -29,11 +29,34 @@ These options still work but are left out of `-h` and the option tables in `docs
 | `--pn-nyquist-half` | phase-noise draws of even length with their last frequency bin at half power | 2026-11-21 |
 | `--iq-after-pa` | the IQ block after the band ripple, with the stored values as given | 2026-12-06 |
 | `--leak-after-pa` | the leak added after the PA only, without the PA's cross terms | 2026-12-06 |
+| `--old-pn-level` | 30ECB71's 89_433 phase-noise level with its failed run-60 fit in the mean, so every radio keeps its own level at 89_433 | 2026-12-06 (fifth update) |
 | `--radial-filler` | adds the unmodelled radial remainder; never the default | — |
 
-The options add up: output from before an earlier date also needs every option dated after it, for example `--gain-step-mod --zero-gap` for the 2026-11-15 output at 89_433.
+The options add up: output from before an earlier date also needs every option dated after it, for example `--gain-step-mod --zero-gap` for the 2026-11-15 output at 89_433, and `--old-pn-level --iq-after-pa --leak-after-pa` for the output from before the fourth update of 2026-12-06.
 
 Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured. From 2026-12-06 `--leak-before-pa` is accepted but does nothing: the leak enters the PA by default.
+
+## 2026-12-06 (fifth update)
+
+Two data fixes. At every config the default's transmitted and received IQ and its ground truth are unchanged. The default `profile.json` changes at 89_433 only, in `pn_level_shared`, `pn_mask` and `pn_curve_fitted`. `--old-pn-level` gives the earlier output bit for bit, checked on every stored regression case.
+
+### Fixed (data)
+
+- **30ECB71/89_433 phase-noise level** (`data/isi_taps.json`). One of the six per-run fits behind the stored level, run 60's, had failed at the floor (−303 dB, slope 0, rms 0). The estimator assumes a white radial axis, and on that run the radial deviation spectrum is 15 times the other runs'.
+  - The level is now the mean of the five good runs: −90.84 dB in place of −126.20 dB at 10 kHz, with a run-to-run sd of 0.21 dB in place of 86.6 dB. `pn_mask` follows; the slope and fit rms were run 1's and stay. The earlier fields are kept in the entry's `old_pn_level` block.
+  - The level rule at 89_433 now reads 0.55 in place of 41.9, so every radio gets the fleet mean there, as intended. Only 89_2400 (1.89) keeps each radio's own level.
+  - Output changes at 89_433 with `--per-radio-nuisance`, `--per-radio-pn` and `--per-burst-pn`.
+  - The measurement project's `fit_isi_taps.py` now leaves a per-run fit below −250 dB out of the level's mean, sd and count, and prints it. No other stored fit has one.
+- **`tx_serial`** in `data/radio_characterisation.json`: the 1,200 rows of 30EAE27 and 30ECB6B named 30BF779 and now name the radio in their key. Nothing reads the field, so no output changes. The held-out data folder in the `classifier-repro-v2` release keeps the earlier field.
+
+### Tests
+
+- `tests/test_pn_level.py`: the level rule in closed form, the shipped ratio per config, no failed fit stored, and the profile's level flag with and without `--old-pn-level`.
+- `tests/regression_hashes.json`: new `current` hashes; the previous ones are kept as `before_2026_12_06b`, which `--old-pn-level` restores. Every earlier state is restored with `--old-pn-level` added to its options.
+
+### Documentation
+
+- The known limitation on the 89_433 phase-noise level is removed from the README and `docs/signal_chain.md`.
 
 ## 2026-12-06 (fourth update)
 

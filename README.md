@@ -142,7 +142,7 @@ Adding synthetic bursts to the real training set raises the accuracy from 70 % t
   - the choices of model: the I/Q-path product for the gain-89 modulation, the quintic order of the PA, and the list of options behind `--match-captures`;
   - one correction of the 89_433 phase-noise curves, which was measured on synthetic bursts built from the whole-session fit;
   - the leakage angle of one radio, 30EAE3E, where the refit's estimator differs from the shipped value by 1.6° on the same runs.
-- An earlier version of this table used the generator fitted on the whole session: 76 % for synthetic only and 80 % for real + synthetic (24 radios). Its files are in the [classifier-repro-v1 release](https://github.com/SuperStupidness/RF-Fingerprint-Synth/releases/tag/classifier-repro-v1). Three changes at 89_433 that follow from the change of runs are worth naming: every radio's phase-noise level is the fleet mean, the top of the phase-noise curves moved (500 kHz by a median of 3.4 dB), and the leakage tail calibration gain is −0.11 dB in place of −0.01 dB. The two versions of the table differ by about as much as two seeds do.
+- An earlier version of this table used the generator fitted on the whole session: 76 % for synthetic only and 80 % for real + synthetic (24 radios). Its files are in the [classifier-repro-v1 release](https://github.com/SuperStupidness/RF-Fingerprint-Synth/releases/tag/classifier-repro-v1). Against the data shipped at the time, three changes at 89_433 that follow from the change of runs are worth naming: every radio's phase-noise level is the fleet mean (the shipped data give it too since one failed fit was left out on 2026-12-06), the top of the phase-noise curves moved (500 kHz by a median of 3.4 dB), and the leakage tail calibration gain is −0.11 dB in place of −0.01 dB. The two versions of the table differ by about as much as two seeds do.
 
 ### Reproduce the table
 
@@ -157,11 +157,10 @@ The script scores the ten trained networks on the real bursts and trains nothing
 
 ## Known limitations
 
-[`docs/signal_chain.md`](docs/signal_chain.md#known-gaps-in-detail) has the measurements behind the first three.
+[`docs/signal_chain.md`](docs/signal_chain.md#known-gaps-in-detail) has the measurements behind the first two.
 
 - **Bursts are slightly too clean.** Measured with the gain-step model, before 2026-11-17, the burst-to-burst deviation is 0.5–1 dB below real at gain 77 and 1–2.5 dB at gain 89; this still holds at 89_915 and 89_2400. At 89_433 the 2026-11-17 default matches real within 0.1 dB.
 - **The 89_433 cubic reads low** by 0.0027–0.0029, about half a radio sd, depending on how it is measured.
-- **89_433 phase-noise level with `--per-radio-nuisance` or `--per-radio-pn`.** One failed per-run fit puts the stored level of 30ECB71 35 dB below the fleet, so the level rule keeps each radio's own level at 89_433, where the fleet mean is intended. The default is unaffected. The radio identification table is unaffected too: its held-out fit gives the fleet mean. Its first version carried this.
 - **In-burst frequency pull is not modelled.** While transmitting data, real radios sit about 7 ppb below their long-term frequency.
 - **Phase noise above ~200 kHz** is below the thermal noise at 2400 MHz and on some 89_433 radios, so there the curve is set by the total in-burst variance and a no-rise constraint. The top knot is weakly set: refitting the 89_433 curves without the test runs moves the 500 kHz knot by a median of 3.4 dB, against 0.1 dB from 1.5 Hz to 51 kHz. Above 500 kHz the curve carries nothing; `--pn-far` adds the measured level at 2400 MHz.
 - **Profiles come from cabled captures.** Propagation enters only through `--channel`. Fitting a new radio from its own captures is not part of this repository.

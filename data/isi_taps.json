@@ -25520,29 +25520,29 @@
   "pn_mask": [
    [
     100.0,
-    -110.45415054509829
+    -75.09220474890364
    ],
    [
     1000.0,
-    -116.8222607603824
+    -81.46031496418776
    ],
    [
     10000.0,
-    -123.19037097566654
+    -87.82842517947189
    ],
    [
     100000.0,
-    -129.55848119095066
+    -94.196535394756
    ],
    [
     500000.0,
-    -134.00959921574002
+    -98.64765341954539
    ]
   ],
   "pn_slope_db_dec": -6.368110215284121,
-  "pn_level_sd_db": 86.6189289328062,
-  "pn_n_level_runs": 6,
-  "pn_level_db_10k": -126.20057097566654,
+  "pn_level_sd_db": 0.21091025484852408,
+  "pn_n_level_runs": 5,
+  "pn_level_db_10k": -90.83862517947189,
   "pn_fit_rms_db": 1.6827352908986637,
   "c_sym_lags": [
    -3,
@@ -25771,6 +25771,40 @@
     "am_pm_span_frac_clean": 0.987
    },
    "method": "generator forward chain (settling -> PA -> ISI -> ripple FIR), b profiled, taps linear; analysis_scripts/refit_pa_clean_fleet.py (July mode: held-out = July runs 6-10)"
+  },
+  "old_pn_level": {
+   "note": "Phase-noise fields as shipped before 2026-12-06b (--old-pn-level). Run 60's per-run fit sat at the floor (-303.0 dB, slope 0, rms 0) and was in the mean: the estimator assumes a white radial axis, and on run 60 the radial deviation spectrum is 15 times the other runs'. The fields above leave that fit out (pn_n_level_runs 5), as fit_isi_taps.py now does for a per-run fit below -250 dB.",
+   "pn_mask": [
+    [
+     100.0,
+     -110.45415054509829
+    ],
+    [
+     1000.0,
+     -116.8222607603824
+    ],
+    [
+     10000.0,
+     -123.19037097566654
+    ],
+    [
+     100000.0,
+     -129.55848119095066
+    ],
+    [
+     500000.0,
+     -134.00959921574002
+    ]
+   ],
+   "pn_level_sd_db": 86.6189289328062,
+   "pn_n_level_runs": 6,
+   "pn_level_db_10k": -126.20057097566654,
+   "fix": {
+    "script": "analysis_scripts/fit_isi_taps.py of the measurement project (not in this repository)",
+    "script_md5": "8444693e283f4b71a53a761436da9a5c",
+    "runs": "July runs 1, 20, 40, 60, 80, 100; run 60 left out",
+    "per_run_fits_md5": "757b4cced6bf25dfea150aa44e047c19"
+   }
   }
  },
  "30ECB71/77_915": {

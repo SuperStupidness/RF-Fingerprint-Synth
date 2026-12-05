@@ -688,6 +688,14 @@ FP_SNR_DROP_DB = 10.0
 # level; below it every radio gets the fleet mean.
 PN_LEVEL_GAIN_MIN = 1.5
 
+
+def pn_level_rule(levels, sds):
+    """The config's phase-noise level rule: ratio = sd of the radios' levels at 10 kHz (ddof 1) / median of their
+    run-to-run sds. Below PN_LEVEL_GAIN_MIN the radios' levels are not resolved, and every radio gets the fleet mean.
+    Returns (ratio, below)."""
+    ratio = float(np.std(levels, ddof=1) / max(np.median(sds), 1e-9))
+    return ratio, ratio < PN_LEVEL_GAIN_MIN
+
 # add_iq_imbalance puts +gain on Q while the estimator reports
 # 20log10(|col_I|/|col_Q|), so amplitude is negated on the way in (phase is not).
 IQ_SIGN = -1.0
@@ -858,7 +866,7 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
                      channel_fade=False, iq_path_cubic=None, zero_gap=False, match_captures=False,
                      pn_sample_rate=False, pn_nyquist_half=False, static_swing=False,
                      per_radio_iq_phase=False, iq_before_pa=False, iq_at_modulator=False,
-                     leak_before_pa=False, iq_after_pa=False, leak_after_pa=False):
+                     leak_before_pa=False, iq_after_pa=False, leak_after_pa=False, old_pn_level=False):
     """Device profile + variation spec for one radio/config.
 
     Run-level values come from the characterisation log, waveform-level fits
@@ -963,6 +971,11 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     # the taps file, parsed once per profile (fresh each call, so a caller that edits
     # a profile cannot reach the next radio's)
     _taps_all = json.loads(_setting("TAPS").read_text())
+    if old_pn_level:
+        # --old-pn-level: the phase-noise fields as shipped before 2026-12-06b, kept in the entry's "old_pn_level"
+        # block (30ECB71/89_433, whose failed run-60 fit was in the level's mean), for the radio and the level rule
+        _taps_all = {k: (dict(v, **{q: w for q, w in v["old_pn_level"].items() if q.startswith("pn_")})
+                         if isinstance(v, dict) and "old_pn_level" in v else v) for k, v in _taps_all.items()}
     tp = _taps_all.get(f"{radio}/{cfg_dir}", {})
     # Settling route, resolved once in precedence order. Taps and settling must
     # come from the same fit, so each route checks its pairing and raises if
@@ -1036,8 +1049,8 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
             _bshift, _b5 = complex(*_q["b3_shift"]), complex(*_q["b5"])
             _bre += _bshift.real; _bim += _bshift.imag
     # ── phase-noise level: per radio only where resolvable ──────────────────
-    # (PN_LEVEL_GAIN_MIN); otherwise every radio gets the fleet mean. In
-    # practice: per radio at 915 / 2400, fleet mean at 433.
+    # (pn_level_rule); otherwise every radio gets the fleet mean. With the
+    # shipped data: per radio at 89_2400 only, the fleet mean at the other five configs.
     _pn_mask = [list(m) for m in tp["pn_mask"]] if tp.get("pn_mask") else None
     _pn_shared = False
     if _pn_mask is not None and pn_level_mode != "per_radio":
@@ -1047,8 +1060,8 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
         _sd = [v["pn_level_sd_db"] for k, v in _all.items()
                if k.endswith(f"/{cfg_dir}") and v.get("pn_level_sd_db")]
         if len(_lv) >= 3 and _sd:
-            _ratio = float(np.std(_lv, ddof=1) / max(np.median(_sd), 1e-9))
-            if pn_level_mode == "fleet" or _ratio < PN_LEVEL_GAIN_MIN:
+            _ratio, _below = pn_level_rule(_lv, _sd)
+            if pn_level_mode == "fleet" or _below:
                 _shift = float(np.mean(_lv) - tp["pn_level_db_10k"])
                 _pn_mask = [[f, lv + _shift] for f, lv in _pn_mask]
                 _pn_shared = True
@@ -1379,6 +1392,8 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
         raise SystemExit(f"--leak-before-pa needs the cubic PA; {radio}/{cfg_dir} uses {prof['pa_kind']!r}")
     elif _bends:
         prof["leak_before_pa"] = True
+    if old_pn_level:
+        prof["old_pn_level"] = True
     return prof, var
 
 
@@ -1412,7 +1427,7 @@ def _cfo_drift_ppm_cached(log_path, leak_path):
         _r = re.match(r"TX(.+?)_RX", p[0]) if len(p) == 3 else None
         if _r and v.get("fc_hz"):
             # radio from the session key, as profile_from_log selects rows
-            # (some sessions' tx_serial field names the wrong radio)
+            # (the shipped log's tx_serial field named the wrong radio for two radios until 2026-12-06)
             fc[f"{_r.group(1)}/{p[0].rsplit('_', 1)[-1]}/{p[1].lstrip('g')}"] = v["fc_hz"]
     d = _load_versioned(_setting("LEAK_FILE"), LEAK_FORMAT)
     by = {}
@@ -2658,6 +2673,7 @@ def main(argv=None):
     ap.add_argument("--leak-before-pa", action="store_true", help=H)   # the default since 2026-12-06
     ap.add_argument("--iq-after-pa", action="store_true", help=H)      # IQ after the ripple: before 2026-12-06
     ap.add_argument("--leak-after-pa", action="store_true", help=H)    # no PA cross terms: before 2026-12-06
+    ap.add_argument("--old-pn-level", action="store_true", help=H)     # 30ECB71's failed fit kept: before 2026-12-06b
     for _f in ("--radial-filler", "--per-burst-pn", "--cubic-preamble", "--old-leakage", "--gate-pa-2400",
                "--old-pa-mod-swing", "--old-pa-mod-depth", "--random-pa-mod-phase", "--bb60-passband",
                "--raw-taps", "--full-transient", "--fleet-pa-mod-size", "--no-pa-mod-2400", "--rx-tail-fir",
@@ -2696,7 +2712,7 @@ def main(argv=None):
                                  static_swing=a.static_swing, per_radio_iq_phase=a.per_radio_iq_phase,
                                  iq_before_pa=a.iq_before_pa, iq_at_modulator=a.iq_at_modulator,
                                  leak_before_pa=a.leak_before_pa, iq_after_pa=a.iq_after_pa,
-                                 leak_after_pa=a.leak_after_pa)
+                                 leak_after_pa=a.leak_after_pa, old_pn_level=a.old_pn_level)
     describe(prof, var)
     if a.dry_run:
         print("\n--dry-run: nothing written.")

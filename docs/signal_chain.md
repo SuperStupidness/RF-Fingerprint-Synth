@@ -61,6 +61,7 @@ The block is applied first, to the shaped burst, where the I/Q modulator sits: t
 - One curve per config, the fleet's median, except at 89_2400 for the five radios with fast phase noise (30BF779, 30BF795, 30BF7BE, 30ECBC5, 30ECB71), which keep their own.
 - Above 100 kHz their in-burst phase noise sits 1–7 dB above the other radios' in every run checked in two sessions. Over the fleet this tail is mostly tangential and rises about 5 dB from 915 to 2400 MHz (8.4 dB for a pure LO).
 - A run draws a radio's own curve only for the five radios at 89_2400 by default and for every radio with `--per-radio-pn` or `--per-radio-nuisance`; every other radio draws the config's fleet curve.
+- An own curve keeps its own level only where the radios' levels are resolved: the spread of their levels at 10 kHz over the median run-to-run spread must reach 1.5. With the shipped data that holds only at 89_2400 (1.89); at the other configs (0.55–1.22) the own curve is moved to the fleet-mean level.
 
 **Options.**
 
@@ -310,7 +311,7 @@ Each parameter in the variation spec has a `kind`:
 
 ## Known gaps in detail
 
-The [README](../README.md#known-limitations) lists every known limitation. These three have measurements behind them.
+The [README](../README.md#known-limitations) lists every known limitation. These two have measurements behind them.
 
 ### Bursts are slightly too clean
 
@@ -326,7 +327,3 @@ The gap depends on how it is measured:
 - **Burst features against the mean of real July runs 21-100:** under the 2026-11-17 default, alone or with the closest-match row, every radio's cubic reads 0.0029 low, about half a radio sd (0.0021 with the earlier gain-step model). With the closest-match flags of 2026-11-11 (`--pa-quintic --pa-mod-shaped --leak-tail-cal`) it read 0.0056 low, and scaling every radio's cubic by 1.03 removed it. That scaling is an option of the measurement repository's dataset builder (`--pa-b-scale`), not of this generator.
 - **Against one real run with the same payload:** 0.0027 low, removed by 1.014 (CHANGELOG 2026-11-11).
 - The previous recipe used 1.025, and the value to use is chosen on dev-session scoring.
-
-### 89_433 phase-noise level with `--per-radio-nuisance` or `--per-radio-pn`
-
-Both options draw each radio's own curve. One failed per-run fit (30ECB71, run 60) puts that radio's stored level at 10 kHz 35 dB below the fleet (−126 dB against −91 dB; the other 23 radios lie within 0.4 dB). The level rule then keeps each radio's own level at 89_433, where the fleet-mean level is intended. The default draws the fleet curve at 89_433 and is unaffected. The first version of the "Radio identification" table was built with `--per-radio-nuisance` on the shipped data and carried this. The current version uses the held-out fit, where the rule gives the fleet mean. A fix will change the output of these two options.
