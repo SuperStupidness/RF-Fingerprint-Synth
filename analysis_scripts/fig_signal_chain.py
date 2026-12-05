@@ -1,6 +1,6 @@
 """Signal chain of synth_dataset.py with the command-line options beside the block each one acts on.
 
-Block numbers and order follow README.md, "Block models". Edit BLOCKS when an option is added, renamed or retired,
+Block numbers and order follow docs/signal_chain.md, "Block models". Edit BLOCKS when an option is added, renamed or retired,
 then run from the repository root:
 
     python analysis_scripts/fig_signal_chain.py            # -> figures/signal_chain_flags.png
@@ -59,10 +59,10 @@ BLOCKS = [
     (1, "16", "Post-filter floor", "45 dB below the noise, while transmitting", "rx", False, []),
     (1, "", "Synthetic capture", "SigMF, real capture layout", "none", False, []),
 ]
-NOTE = ("--per-radio-nuisance: blocks 6, 8, 11 and 13 and the carrier-offset spread use this radio's own measured values "
-        "in place of the fleet's.\n"
+NOTE = ("--per-radio-nuisance: blocks 2, 3, 6, 8, 11 and 13 and the carrier-offset spread use this radio's own measured "
+        "values in place of the fleet's.\n"
         "--match-captures: the options above that bring the twins closest to real captures for the config "
-        "(README, \"Closest match to the real captures\"); none at 915 MHz.")
+        "(docs/training_sets.md, \"Closest match to the real captures\"); none at 915 MHz.")
 
 BW, BH, GAP = 3.7, 0.66, 0.30                      # box width, height, vertical gap
 X0 = (0.2, 9.5)                                    # left edge of each column

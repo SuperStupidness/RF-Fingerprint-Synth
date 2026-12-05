@@ -4,7 +4,7 @@ Newest first. Where the default output changes, the listed flag reproduces the p
 
 ## Reproducing earlier versions
 
-These options still work but are left out of `-h` and the README's option tables. Each gives the earlier behaviour of one block. The date is the version that changed the default; use the option to get the output from before that date.
+These options still work but are left out of `-h` and the option tables in `docs/options.md`. Each gives the earlier behaviour of one block. The date is the version that changed the default; use the option to get the output from before that date.
 
 | Option | Earlier behaviour | Default changed |
 | :--- | :--- | :--- |
@@ -42,6 +42,13 @@ The default output is unchanged. This version adds a package that reproduces the
 - `classifier_repro/`: `reproduce_classifier_table.py` and its test, `make_july_eval.py`, `model.py` and `features.py` (unchanged copies of the training code), `assets_md5.txt`, `expected_table.txt`, `expected_picks.csv` and `requirements.txt`.
 - The two zip files the package needs are in the release `classifier-repro-v1`; `assets_md5.txt` holds the md5 of every file inside them, and the script checks them.
 - README section "Radio identification with synthetic training data".
+
+### Documentation (default output unchanged)
+
+- The README is slimmed to install, quickstart, the signal chain in brief, results, the radio identification table and known limitations.
+- The option tables moved to `docs/options.md`; the block models, data files, parameter count, variation kinds and the known gaps in detail to `docs/signal_chain.md`; the closest-match tables and the training-set results to `docs/training_sets.md`.
+- `classifier_repro/README.md` added: the contents of the release assets and what the script does.
+- `figures/signal_chain_flags.png`: its note points to `docs/training_sets.md` and lists blocks 2 and 3 among those `--per-radio-nuisance` takes per radio.
 
 ## 2026-12-05
 
