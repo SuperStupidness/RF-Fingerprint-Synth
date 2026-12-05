@@ -1,0 +1,17 @@
+89_433: real July test runs 91-100 of 24 radios (12-way: group A), reference runs 21-30; per-run accuracy; CPU fp32, torch 2.15.0+cpu, numpy 2.5.4
+trained on | input | seed | test runs 91-100, 12-way | test runs 91-100, 24-way
+real only | raw IQ | 0 | 0.7167 | 0.6833
+real only | raw IQ | 1 | 0.8000 | 0.7167
+real only | raw IQ | mean | 0.7583 | 0.7000
+real only | residual | 0 | 1.0000 | 1.0000
+real only | residual | 1 | 1.0000 | 1.0000
+real only | residual | mean | 1.0000 | 1.0000
+synthetic only | raw IQ | 0 | 0.8250 | 0.7833
+synthetic only | raw IQ | 1 | 0.7667 | 0.7375
+synthetic only | raw IQ | mean | 0.7958 | 0.7604
+synthetic only | residual | 0 | 0.9917 | 0.9917
+synthetic only | residual | 1 | 0.9833 | 0.9875
+synthetic only | residual | mean | 0.9875 | 0.9896
+real + synthetic | raw IQ | 0 | 0.8750 | 0.8042
+real + synthetic | raw IQ | 1 | 0.8500 | 0.8000
+real + synthetic | raw IQ | mean | 0.8625 | 0.8021

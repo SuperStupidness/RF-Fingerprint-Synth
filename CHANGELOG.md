@@ -33,6 +33,16 @@ The options add up: output from before an earlier date also needs every option d
 
 Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured.
 
+## 2026-12-06
+
+The default output is unchanged. This version adds a package that reproduces the README's radio-identification table.
+
+### Added
+
+- `classifier_repro/`: `reproduce_classifier_table.py` and its test, `make_july_eval.py`, `model.py` and `features.py` (unchanged copies of the training code), `assets_md5.txt`, `expected_table.txt`, `expected_picks.csv` and `requirements.txt`.
+- The two zip files the package needs are in the release `classifier-repro-v1`; `assets_md5.txt` holds the md5 of every file inside them, and the script checks them.
+- README section "Radio identification with synthetic training data".
+
 ## 2026-12-05
 
 The default output is unchanged: every stored regression hash matches, and three new default cases at 89_915, 89_2400 and 77_915, recorded before the change, match after it. Three placement options are new and opt-in.
