@@ -1,0 +1,85 @@
+{
+ "format": 1,
+ "note": "--static-swing (89_433, with the I/Q-path default of block 5). Per burst, w = F[b - c s] (co kap + ctr conj(kap) + co2 kap^2 + ctr2 conj(kap)^2): b the burst after the PA, ISI, settling and ripple, s the PA input (times the measured settling where that route is used), c = <s, b>/<s, s> over the data portion, F the band |f| <= 0.675 MHz, kap = -K r_j the burst's I/Q-path coefficient. Added with the I/Q-path term, before the data-power normalisation.",
+ "measurement": "Real July 89_433 (C:/bursts/realtrain, runs 21-93 step 8, 24 radios x 10 runs x 50 bursts) and the twin set D:/bursts/iqc_rt6 (24 x 10 x 50), read by d0_test.py (front end and five-pattern split of review/gap/bv_pair.py, 2026-11-27). Each rotating part (u, conj u, u^2, conj u^2 of the conj^3 phasor) beyond the generator's terms, taken to the symbols through the matched filter, fitted with the static symbol deviation d0 = P0 - ideal. Real: co -0.548+0.114j per K (R2 0.23), ctr -0.167+0.107j (0.035), co2 4.55-2.90j per K^2 (0.11), ctr2 8.53-2.70j (0.16), run coherence >= 0.98; twin co -0.022-0.040j, ctr +0.106-0.030j, co2 and ctr2 incoherent. Stored: real minus twin. The later session repeats the real values within 12 % and 10 deg.",
+ "inputs": {
+  "static_swing_1127/fits/d0_july3.pkl": "08d9fcf01726f2b0c83613e8924f7b15",
+  "static_swing_1127/fits/d0_rt6diff2.pkl": "0ba49bf547ac91dc9ca2c8ad1771e800",
+  "static_swing_1127/scripts/d0_test.py": "91c551836cf331daf2e199e4c0148579",
+  "static_swing_1127/scripts/make_static_swing.py": "bbef9c5c191e887ac77fcc70f4462b52",
+  "static_swing_1127/scripts/inputs_md5.py": "069ef203f90e78ce4ce2bbcbdf355f3a",
+  "static_swing_1127/inputs_md5.txt": "0f92599582784c1884102c2ae3f1b3d7",
+  "review/gap/bv_pair.py": "5e74f6a55e678dc4d93c26c5aabf68ff",
+  "review/gap/extract.py": "584589b91f7b2723e9330e120dc438cc"
+ },
+ "inputs_note": "md5 of every burst file read: static_swing_1127/inputs_md5.txt (194 files)",
+ "configs": {
+  "89_433": {
+   "co": [
+    -0.695998,
+    0.199707
+   ],
+   "ctr": [
+    -0.389628,
+    0.194424
+   ],
+   "co2": [
+    4.963527,
+    -3.044618
+   ],
+   "ctr2": [
+    9.229272,
+    -2.994535
+   ]
+  }
+ },
+ "measured": {
+  "89_433": {
+   "co": [
+    -0.525897,
+    0.154035
+   ],
+   "ctr": [
+    -0.273305,
+    0.13686
+   ],
+   "co2": [
+    4.524622,
+    -2.905832
+   ],
+   "ctr2": [
+    8.514524,
+    -2.709094
+   ]
+  }
+ },
+ "calibration": {
+  "note": "Stored = measured / readback factor. The readback factor is what d0_test.py reads on D:/bursts/iqc_rt9s (with the measured constants) minus D:/bursts/iqc_rt9 (default), over the measured constant; the first-harmonic parts lose part of the term to the co and ctr model fits.",
+  "factor": {
+   "89_433": {
+    "co": [
+     0.756796,
+     -0.004163
+    ],
+    "ctr": [
+     0.701945,
+     -0.000989
+    ],
+    "co2": [
+     0.923287,
+     -0.019095
+    ],
+    "ctr2": [
+     0.920854,
+     0.005248
+    ]
+   }
+  },
+  "inputs": {
+   "static_swing_1127/readback/d0_rt9.pkl": "03e3171bdff2042efc802a43e1b2c9a3",
+   "static_swing_1127/readback/d0_rt9s.pkl": "a6fac60e741f74a3d15645c812a4d660",
+   "static_swing_1127/scripts/calibrate_static_swing.py": "ccd143f29c3a3fa9c3108fa5c702a68b"
+  },
+  "date": "2026-11-27"
+ }
+}

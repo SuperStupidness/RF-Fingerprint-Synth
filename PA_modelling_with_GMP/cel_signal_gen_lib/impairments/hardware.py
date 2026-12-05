@@ -136,7 +136,7 @@ def add_symbol_clock_phase(
         raise ValueError(f"Unknown method '{method}'. Must be 'fft' or 'fir'.")
 
 def add_phase_noise(signal, phase_noise_std_dev=None, phase_noise_mask=None,
-                    sample_rate=None, rng=np.random.default_rng()):
+                    sample_rate=None, rng=np.random.default_rng(), nyquist_half=False):
     """
     Applies phase noise to a complex baseband signal.
 
@@ -180,6 +180,10 @@ def add_phase_noise(signal, phase_noise_std_dev=None, phase_noise_mask=None,
         Sample rate in Hz. Required when using phase_noise_mask.
     rng : numpy.random.Generator, optional
         A NumPy random number generator instance.
+    nyquist_half : bool, optional
+        Mask mode, even length only. True gives the last bin (sample_rate/2)
+        half the mask's power, as before 2026-11-21. The default gives it the
+        mask's power.
 
     Returns
     -------
@@ -230,7 +234,8 @@ def add_phase_noise(signal, phase_noise_std_dev=None, phase_noise_mask=None,
                  1j * rng.standard_normal(n_freqs)) / np.sqrt(2.0)
         noise[0] = 0.0
         if N % 2 == 0:
-            noise[-1] = noise[-1].real  # Nyquist bin must be real
+            # Nyquist bin must be real; sqrt(2) keeps its power at the mask's
+            noise[-1] = noise[-1].real if nyquist_half else noise[-1].real * np.sqrt(2.0)
 
         # Shape spectrum and transform to time domain
         phase_noise_process = np.fft.irfft(amplitude * noise, n=N)

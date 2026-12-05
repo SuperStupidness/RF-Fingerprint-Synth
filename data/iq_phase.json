@@ -1,0 +1,140 @@
+{
+ "format": 1,
+ "what": "--per-radio-iq-phase: per radio and config, the July run mean of iq_phase_deg (deg, the convention fed to add_iq_imbalance) from the cyclostationary session's iq_time estimator, and the fleet's run-to-run spread beyond the estimator floor (deg; an upper estimate)",
+ "script": "analysis_scripts/make_iq_phase.py",
+ "script_md5": "9caa7d1111a12cdaf2806375584e7c7b",
+ "inputs": {
+  "77_433": {
+   "file": "iq_phase_77_433.tsv",
+   "md5": "4a51cfa3fc05c85f6b4dab24af8503a4"
+  }
+ },
+ "configs": {
+  "77_433": {
+   "excess_run_sd_deg": 0.002764,
+   "july_runs": "1-10, 21-100 without 25-97 step 8 (80 runs)",
+   "radios": {
+    "30BF779": {
+     "mean_deg": 0.01084,
+     "se_deg": 0.00064,
+     "n_runs": 80
+    },
+    "30BF795": {
+     "mean_deg": -0.00051,
+     "se_deg": 0.0006,
+     "n_runs": 80
+    },
+    "30BF796": {
+     "mean_deg": 0.00257,
+     "se_deg": 0.00053,
+     "n_runs": 80
+    },
+    "30BF7A4": {
+     "mean_deg": 0.00743,
+     "se_deg": 0.00049,
+     "n_runs": 80
+    },
+    "30BF7AB": {
+     "mean_deg": -0.00524,
+     "se_deg": 0.00036,
+     "n_runs": 80
+    },
+    "30BF7B6": {
+     "mean_deg": 0.00071,
+     "se_deg": 0.00045,
+     "n_runs": 80
+    },
+    "30BF7BE": {
+     "mean_deg": 0.01822,
+     "se_deg": 0.00057,
+     "n_runs": 80
+    },
+    "30BF7C1": {
+     "mean_deg": 0.01203,
+     "se_deg": 0.00057,
+     "n_runs": 80
+    },
+    "30EAE27": {
+     "mean_deg": 0.01467,
+     "se_deg": 0.00045,
+     "n_runs": 80
+    },
+    "30EAE34": {
+     "mean_deg": 0.01292,
+     "se_deg": 0.00072,
+     "n_runs": 80
+    },
+    "30EAE3E": {
+     "mean_deg": 0.00734,
+     "se_deg": 0.00045,
+     "n_runs": 80
+    },
+    "30EAE54": {
+     "mean_deg": 0.00246,
+     "se_deg": 0.00058,
+     "n_runs": 80
+    },
+    "30EAE76": {
+     "mean_deg": 0.00723,
+     "se_deg": 0.00062,
+     "n_runs": 80
+    },
+    "30ECB66": {
+     "mean_deg": 0.01458,
+     "se_deg": 0.00053,
+     "n_runs": 80
+    },
+    "30ECB67": {
+     "mean_deg": 0.00925,
+     "se_deg": 0.00043,
+     "n_runs": 80
+    },
+    "30ECB6B": {
+     "mean_deg": 0.01975,
+     "se_deg": 0.00048,
+     "n_runs": 80
+    },
+    "30ECB71": {
+     "mean_deg": 0.00477,
+     "se_deg": 0.00067,
+     "n_runs": 80
+    },
+    "30ECB80": {
+     "mean_deg": 0.0147,
+     "se_deg": 0.00056,
+     "n_runs": 80
+    },
+    "30ECB81": {
+     "mean_deg": -0.00155,
+     "se_deg": 0.00047,
+     "n_runs": 80
+    },
+    "30ECB84": {
+     "mean_deg": 0.01694,
+     "se_deg": 0.00063,
+     "n_runs": 80
+    },
+    "30ECB8A": {
+     "mean_deg": 0.01731,
+     "se_deg": 0.00067,
+     "n_runs": 80
+    },
+    "30ECBAD": {
+     "mean_deg": 0.01556,
+     "se_deg": 0.0004,
+     "n_runs": 80
+    },
+    "30ECBBC": {
+     "mean_deg": 0.01631,
+     "se_deg": 0.00053,
+     "n_runs": 80
+    },
+    "30ECBC5": {
+     "mean_deg": 0.01333,
+     "se_deg": 0.00058,
+     "n_runs": 80
+    }
+   }
+  }
+ }
+}

@@ -1,6 +1,256 @@
 # Changelog
 
-Newest first. Where the default output changes, the listed flag reproduces the previous output bit for bit.
+Newest first. Where the default output changes, the listed flag reproduces the previous output bit for bit. Bit-for-bit comparisons need the same BLAS thread setting: `MKL_NUM_THREADS` / `OMP_NUM_THREADS` changes the last digit of `transient_level_deg` in the ground truth. The waveforms are unaffected.
+
+## Reproducing earlier versions
+
+These options still work but are left out of `-h` and the README's option tables. Each gives the earlier behaviour of one block. The date is the version that changed the default; use the option to get the output from before that date.
+
+| Option | Earlier behaviour | Default changed |
+| :--- | :--- | :--- |
+| `--per-burst-pn` | phase noise drawn independently per burst | 2026-09-27 |
+| `--cubic-preamble` | the transient cubic extrapolated over the preamble | 2026-09-28 |
+| `--no-pa-clean` | the PA cubic and taps from the joint least-squares fit | 2026-09-30 |
+| `--old-leakage` | the log's leakage levels (read ±5 Hz around the x^4 CFO) and x^4 CFO | 2026-10-01 |
+| `--gate-pa-2400` | 89_2400 cubic gated off | 2026-10-03 |
+| `--old-pa-mod-swing` | gain-89 modulation: only the cubic swings, in phase with the gain step | 2026-10-04 |
+| `--old-pa-mod-depth` | gain-89 modulation swing at the size of its cubic and tap projection | 2026-10-04 |
+| `--random-pa-mod-phase` | gain-89 modulation start phase uniform per run | 2026-10-04 |
+| `--bb60-passband` | the measured BB60 response for the signal, passband rise included | 2026-10-04 |
+| `--raw-taps` | each radio's own two fitted ISI taps | 2026-10-04 |
+| `--full-transient` | each radio's own complex transient cubic | 2026-10-04 |
+| `--fleet-pa-mod-size` | 89_433 gain-89 modulation strength the fleet's, not per unit \|b\| | 2026-10-26 |
+| `--no-pa-mod-2400` | no gain-89 modulation at 2400 MHz | 2026-10-26 |
+| `--rx-tail-fir` | receiver noise alone through the null-tail filter; inert with the data shipped since 2026-11-11 | 2026-11-11 |
+| `--zero-gap` | the samples between bursts left at exact zeros | 2026-11-16 |
+| `--gain-step-mod` | 89_433 gain-89 modulation as the gain step with cubic and tap swings (`--pa-mod-full` and `--pa-mod-shaped` also give it) | 2026-11-17 |
+| `--fleet-pn` | every radio on the fleet's median phase-noise curve, also the five radios with fast phase noise at 89_2400 | 2026-11-17 |
+| `--no-rx-spur` | no receiver spur on the command line unless `--rx-spur` | 2026-11-18 |
+| `--pn-nyquist-half` | phase-noise draws of even length with their last frequency bin at half power | 2026-11-21 |
+| `--radial-filler` | adds the unmodelled radial remainder; never the default | — |
+
+The options add up: output from before an earlier date also needs every option dated after it, for example `--gain-step-mod --zero-gap` for the 2026-11-15 output at 89_433.
+
+Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured.
+
+## 2026-12-05
+
+The default output is unchanged: every stored regression hash matches, and three new default cases at 89_915, 89_2400 and 77_915, recorded before the change, match after it. Three placement options are new and opt-in.
+
+### Added (opt-in)
+- `--iq-before-pa`: the IQ block on the PA input, after phase noise, so the image goes through the PA, the ISI, the settling shape and the ripple.
+- `--iq-at-modulator`: the IQ block first, as with `--per-radio-iq-phase`, with the fleet draws, at any config.
+- With either, the normalisations after the block include the image, and the I/Q-path term is built from the burst without it.
+- `--leak-before-pa`: the PA's cross terms on the leak are added to the burst; the tail and gap tone are unchanged and the in-burst DC is `1 + 2b` times the tone. Where the gain-89 modulation is the gain step (89_915, 89_2400), the cross terms carry the step; the tone does not.
+- None of the three draws a random number.
+- Round trip (12 radios, 10 runs × 50 bursts, noise-free twins, the iq_time estimator, rules fixed before the runs and recounted by the review session):
+  - `--leak-before-pa` passes at 89_433, 89_915 and 89_2400. At 89_915 and 89_2400 it passes with the expectation amended for the gain step before a fresh-seed rerun. At gain 77 there is exactly no change.
+  - `--iq-before-pa` passes at 89_433 and 89_915. At 89_2400 the effect is below what the estimator resolves in 10 runs, so it is not resolved there.
+  - `--iq-at-modulator` was printed, not judged.
+- `tests/test_order_flags.py`: closed forms of the IQ map, the PA after the IQ block and the leak terms; the draws and the samples outside the burst unchanged; each block's input and the I/Q-path term's source; the leak in the chain with the linear blocks off and on; the flag pairs.
+
+## 2026-11-30
+
+The default output is unchanged: every stored regression hash matches, and two new default cases at 77_433 and 77_2400, recorded before the change, match after it. `--per-radio-iq-phase` is new and opt-in.
+
+### Added (opt-in)
+- `--per-radio-iq-phase` (77_433). The run's `iq_phase_deg` is the radio's July mean plus a fleet run-to-run spread of 0.0028°, in place of the fleet draw. The draw takes the same random number as the one it replaces, so no other draw moves. Amplitude keeps its draw.
+- With the option the IQ block is applied first, to the shaped burst, before the burst transient, phase noise, PA and ISI, where the I/Q modulator sits. The default position, after the ripple, sends the image through the conjugate of the blocks before it. On twins the burst transient's phase then turns the image ratio by +3.3° at 77_433 and +18.4° at 77_2400, and the amplitude imbalance leaks into the measured phase at 0.44° per dB at 77_433. Placed only before the ISI taps, the block still showed the leak. Placed first, it reads −0.002° per dB.
+- Round trip (24 radios × 10 runs × 50 bursts, the cyclostationary session's iq_time estimator, rule fixed before the run): radio means read back with slope 0.975 and r 0.969, bias 0.00015°, per-run error sd 0.0053° (0.0092° with the default position). The twins' run-to-run phase spread is 0.0059° per radio (median), against 0.0049° on real captures and 0.088° by default.
+- `data/iq_phase.json`: per radio, the July mean over runs 1–10 and 21–100 without 25–97 step 8 (80 runs), from the cyclostationary session's table (md5 recorded), and the spread `sqrt(mean sd² − mean floor²)`, an upper estimate. Written by `analysis_scripts/make_iq_phase.py`. The radios' means differ by 0.007° (sd) and carry from July to the later session (r 0.76) and to the 40 MS/s session (r 0.98). At 77_915 and 77_2400 the means carry to the 40 MS/s session only (later session r 0.17 and 0.51), so those configs have no entry. A config without an entry stops with a message.
+- `tests/test_iq_phase_flag.py`: the data file, the draw (only `iq_phase_deg` changes, in closed form), the block's input (the shaped burst), the closed-form rotation of the image ratio, and the flag pairs.
+- `tests/regression_hashes.json`: three new cases, `default_77_433_3_bursts` and `default_77_2400_3_bursts` (the option off, recorded before the change) and `per_radio_iq_phase_77_433_3_bursts` (tx equal to the default; rx, profile and ground truth, through its `iq_phase_deg`, differ).
+
+## 2026-11-27
+
+The default output is unchanged: every stored regression hash matches. `--static-swing` is new and opt-in.
+
+### Added (opt-in)
+- `--static-swing` (89_433, with the default I/Q-path block 5): a stand-in, at the symbol instants, for the parts of the gain-89 modulation that the default leaves out. Per burst the option adds `w = F[b − c·s]·(a₁κ + b₁·conj(κ) + a₂κ² + b₂·conj(κ)²)`, with `b` the burst after the PA, ISI, settling and ripple, `s` the PA input, `c` their gain over the data portion, `F` the signal band (|f| ≤ 0.675 MHz) and `κ` the burst's I/Q-path coefficient. It is added with the I/Q-path term, before the rescale ahead of block 8. No random draw.
+- Result on twins against held-out July runs (24 radios × 10 runs × 50 bursts, the default as control). The four constants read back within 2 % and 0.1° after one calibration. The gap of the phase-width swing to real falls from 0.114° to 0.041° once per cycle and from 0.096° to 0.048° twice per cycle. The |symbol|-width swing goes from 1.22 % to 0.98 % (real 1.03 %) once per cycle and from 0.24 % to 0.36 % (real 0.33 %) twice per cycle. Three other readings move away from real by less than their spread over radios: against the default, `K` reads 1 % lower and the total burst-to-burst deviation and the main term's level 0.15 and 0.16 dB lower, which puts them 0.7 %, 0.08 dB and 0.09 dB below real. The counter-rotating pair, calibrated without the option, reads 5–9 % high.
+- What it stands for: on real captures these parts are mostly higher envelope orders of the same I/Q-path products (|s|⁴·conj(s)³ and up, conj(s)⁷, s⁹). They explain 64–80 % of what the default leaves of each rotating part, at all samples. At the symbol instants QPSK makes them proportional to the symbol, so they look like the fixed distortion there; once they are fitted, the option's waveform adds at most 1.1 % on real. They are not modelled, and the option stays opt-in.
+- `data/static_swing.json`: the four constants, real July minus the twins, divided by their round-trip readback factor. Built with the measured constants, twins read them back at 0.757, 0.702, 0.923 and 0.921 of the injected size (angles within 1.2°), so the stored values are measured / factor (complex). The file keeps the measured values (`measured`) and the factors (`calibration`). Its `inputs` keys record the md5 of every input; the burst files are listed in the measurement repository (`static_swing_1127/inputs_md5.txt`).
+- Not with `--gain-step-mod`, `--pa-mod-full`, `--pa-mod-shaped` or `--no-gain89-mod`, which turn the I/Q-path block off. The generator stops with a message.
+- `tests/test_static_swing.py`: closed-form tests (tones inside and outside the band, the band edge, the gain taken over the data portion) and the flag checks.
+- `tests/regression_hashes.json`: a stored case with the option on (rx and profile differ from the default, tx and ground truth equal), and a log of the runtime of one full run, which is not tested. The case was first stored with the measured constants (data file md5 3b3285a9) and changed the same day with the calibrated file (a6191d65); the earlier values are kept in the case as a record.
+
+## 2026-11-21 (second update)
+
+The default output is unchanged. `--pn-sample-rate` is new and opt-in. It draws each run's phase process at the sample rate from `data/pn_curves_fs.json`, whose curves reach 2.5 MHz. The file is the 2026-11-19 refit, md5 6c3c8806. Its `inputs` key records the md5 of every file it was fitted from and of the scripts that made them. Runs made with the earlier test file (md5 27937d14, used for the 2026-11-19 pod tests) need that file through `SG_PN_CURVES_FS_FILE`; the measurement repository keeps it.
+
+### Added (opt-in)
+- `--pn-sample-rate`. The curves are fitted to three views of the July captures: the burst-rate path, the in-burst symbol deviation (to 200 kHz) and the burst-to-burst sample-rate readout (100 kHz–1.15 MHz, to 1.5 MHz for the three fastest radios). Not with `--pn-far` or `--per-burst-pn`.
+- The in-burst targets are measured with the sample view's 25-burst running mean. At 2400 this removes a payload-locked phase pattern that the earlier 40-burst targets held as phase noise.
+- From 700 kHz a radio keeps its own curve only where its far level stands off the common radios'. The test is |z| ≥ 3 on the three fitted runs, or, for 1 ≤ |z| < 3, |z| > 2 with the same sign on nine fresh runs. A radio whose rows stop short of 1.5 MHz gets the common far shape at its measured level.
+- At 433 and 915 the common curve rises from 700 kHz by 9.4 and 5.8 dB to where the far rows put it.
+- Above 1.15 MHz the common shape is an assumption. In the median it carries 0.6 % of the phase power at 2400 (1.6 % if flat) and under 0.1 % at 433 and 915. Outside the three fastest radios, the tails of 30ECBC5 and 30ECB71 at 2400 rest on it: 2.1 and 2.0 % of their phase power (about 5 % if flat).
+- `analysis_scripts/fit_pn_curve_fs.py` writes the file. With `SG_PNFS_FAR_RULE=0` and the earlier 40-burst in-burst targets it reproduces 27937d14. On the running-mean targets the switch alone does not.
+- `tests/regression_hashes.json`: the `--pn-sample-rate` case now reads this file. Its values with 27937d14 are kept as a record.
+
+## 2026-11-21
+
+Default output changes in the phase noise of runs with an odd number of bursts and of `--per-burst-pn` runs. Runs with an even burst count, the default 762 included, are unchanged bit for bit, and so is `--pn-far` output. `--pn-nyquist-half` gives the earlier output bit for bit. It was checked on 30BF779 at 89_433 for the default with 3 bursts, `--per-burst-pn` and `--pn-sample-rate` (with the earlier `data/pn_curves_fs.json`, 27937d14), and at 89_2400 for `--pn-far`, on the IQ, the ground truth and the profile apart from the option's own key (`tests/test_regression.py`).
+
+### Fixed (default output)
+- Phase-noise draws of even length gave their last frequency bin half the power of the fitted curve. That bin sits at half the draw's sample rate and must be real. It now draws √2·Re(w) instead of Re(w), so its power is the curve's (`docs/derivations/pn_nyquist_bin.md` in the measurement repository). The random draws are unchanged.
+- Where it acts:
+  - the continuous draw when the burst count is odd, since its length is (B − 1)·1305 + 1300 symbols;
+  - the per-burst draw (`--per-burst-pn`, 1300 symbols);
+  - `--pn-far` (6500 samples). Its curve is −300 dB at that bin, so the output is unchanged.
+- Size: one bin per draw, at 500 kHz (2.5 MHz with `--pn-sample-rate`), where the curves are lowest.
+- The Python keyword `pn_nyquist_half` of `profile_from_log` gives the earlier draw.
+- The bundled library's `add_phase_noise` (`PA_modelling_with_GMP/cel_signal_gen_lib/impairments/hardware.py`) gets the same fix. Its keyword `nyquist_half=True` gives the earlier draw. Nothing in this repository calls it, so no output here changes.
+
+### Added
+- `tests/test_pn_draw.py` and `tests/test_add_phase_noise.py`: closed-form tests of the phase-noise draw and of the library function, which gives the same draw for the same seed.
+- `tests/test_regression.py` and `tests/regression_hashes.json`: tiny fixed-seed runs compared by md5, the default and `--pn-nyquist-half`, which restores the earlier output. Run `python -m pytest -q tests` in this folder.
+
+## 2026-11-18
+
+Default output of the command line changes at 433 and 2400 MHz. 915 MHz and the Python function `profile_from_log` are unchanged. `--no-rx-spur` gives the 2026-11-17 output bit for bit (IQ, ground truth and profile, checked at all six configs with and without `--match-captures`).
+
+### Changed (default output, command line, 433 and 2400 MHz)
+- The receiver spur (block 14) is on by default at 77_433, 89_433, 77_2400 and 89_2400; the output is that of `--rx-spur` on 2026-11-17. Why: real captures carry it at both bands and both gains, and twins without it miss the real burst-to-burst behaviour. Measured on 30BF779 (July, three runs per config, against whole-capture twins at the radio's own SNR): the phase-noise spectrum at 2.5–6 kHz reads 13.2 and 14.3 × 10⁻⁶ per bin on real at gains 89 and 77, 3.4–3.8 on twins without the spur and 13.4–13.7 with it; at 2400 MHz the twins with the spur reproduce the pattern of correlations between neighbouring bursts that the spur's 211° step per burst gives. The twins' spur level matches real within 5 % at both bands.
+- The spur's level and phase are one fleet value per config (`data/rx_spur.json`), under every option, `--match-captures`, `--population` and `--synsess` included; no radio has its own. It uses no random numbers, so every other draw and every ground-truth field is unchanged.
+- All 144 phase-noise curves were fitted to captures with the spur removed (`despurred: true` in `data/pn_curves.json`), so the spur is counted once.
+- 915 MHz stays without the spur by default. The spur is measured there too (`data/rx_spur.json`: 0.52–0.54° at the fundamental), but the burst-level comparison above was run at 433 and 2400 MHz only. `--rx-spur` adds it at 915 MHz.
+- The Python keyword `rx_spur` of `profile_from_log` keeps its default `False`. Scripts that call the generator from Python and compare against real captures with the spur removed (the round trips and most of `generalisation_work/`) give their earlier output. The measurement repository's dataset builder already passed `rx_spur=True` at every config, so sets built with it are unchanged.
+- A data folder without `rx_spur.json` now stops the command line at 433 and 2400 MHz with the file's name; `--no-rx-spur` runs without it.
+
+## 2026-11-17
+
+Default output changes at 89_433, and at 89_2400 for five radios. The other four configs are bit for bit the 2026-11-16 output (IQ, ground truth and profile, for the default and for `--pa-mod-full`, `--pn-far`). At 89_2400 the other 19 radios are bit for bit the 2026-11-16 output, and `--fleet-pn` gives it for the five (IQ, ground truth and profile, for the default and for `--pn-far`; `--per-radio-pn` output is unchanged). At 89_433, `--gain-step-mod` gives the 2026-11-16 output bit for bit (IQ, ground truth and profile, for the default and for `--pa-mod-full`, `--pa-mod-shaped`, `--no-gain89-mod`, `--channel`, `--rx-spur`, `--zero-gap` and `--pa-quintic`), and `--pa-mod-full`, `--pa-mod-shaped` and `--no-gain89-mod` give it without the option, together with the previous `data/pn_curves.json` and `data/pa_gain_mod.json` (repository history, through `SG_DATA_DIR` or `SG_PN_CURVES_FILE` / `SG_PA_MOD_FILE`): the 89_433 phase-noise curves and the I/Q-path pair are refitted below.
+
+### Changed (default output, 89_433)
+- The gain-89 modulation at 89_433 is now the I/Q-path compression product (block 5), which was `--iq-path-cubic`, with the correction in the next item. The gain step, the cubic and tap swings and the broadband part are off there; at the other configs the gain step stays. The ground truth gains six fields at 89_433 (`iq_path_c3_re/_im`, `iq_path_s5_re/_im`, `iq_path_s5_env_re/_im`); every other field is unchanged, draw for draw. Why: twins with it trained much better nets on the later real session (12 radios, 5 seeds, per run: 63.4 % against 33.8 %) and on held-out July runs (96.0 % against 63.8 %); on the 40 MS/s session the two are within the seed spread (24.6 % against 20.0 %). With `--pa-quintic --leak-tail-cal --leak-phase` it closes the regrowth gap to real July (−0.05 dB against −1.29 dB) and the amplitude and phase scatter gaps, with each radio's phase scatter in the real order (r 0.97 against 0.41). README "Effect on training sets" and "Closest match to the real captures" give the numbers.
+- Fixed in the I/Q-path block: the term is now built from the PA input without the burst transient's phase and then given it, as was already done for the phase noise. Before, the transient (applied before the PA on the default route) went into `conj(s)³`, so the term turned by four times the transient's phase against the signal, about 5.5° between preamble and data. Real July 89_433 bursts show no such turn: the twins' preamble-to-data angle of the term read −4.6° against +0.9° on real, and −4 × 1.36° (the generator's mean transient phase, preamble minus data) predicts the gap. The bursts move by −42 dB of the signal. With no transient at all (the dataset builder's `--strip transient`), the output is unchanged. The measured preamble profile is spliced in at every transient level, so a level of 0 still moves. The 2026-11-16 `--iq-path-cubic` output is not reproduced by any option.
+- The I/Q-path block's fifth-order pair (the fleet `s5` and `s5_env` and every radio's pair in `data/pa_gain_mod.json`) is turned by −0.51°. It had been calibrated on a round trip made before the fix above; after the fix it read back 0.5° off (`s5` at −16.32° against −16.83° on real July). After the turn the round trip reads `s5` imaginary part −0.0764 and `s5_env` imaginary part +0.0327, against −0.0768 and +0.0335 on real July. The bursts move by about −80 dB of the signal.
+- The 89_433 phase-noise curves of all 24 radios, and so the fleet median curve the default uses, are refitted with the I/Q-path term's share taken off the real spectra. They had been fitted to captures that hold that term's tangential part, so with the term as the default the generator added it twice. The share was measured per radio on paired twins (the default against `--gain-step-mod`, with the same random draws), and subtracted from the real spectra before the fit, never more than the real excess at any frequency. In-burst phase-noise ratio at 89_433: round trip 1.020 → 0.984, direct check 1.024 → 0.990. The round-trip value is 0.006 below the 0.99 line set before the refit. Both equal the level the fit gave before the I/Q-path term existed, so the offset is the fit's own and nothing was tuned. Per-radio range (direct check) 0.935–1.129 → 0.946–1.068; 128–256 kHz twin above real by +0.89 → +0.03 dB; 256–500 kHz +2.08 → +1.12 dB, where the I/Q-path term's own over-supply remains. Below 50 kHz the curves move by 0.26 dB or less; the fleet median curve drops 0.4 / 1.4 / 1.9 dB at 100 / 200 / 500 kHz. The other configs' curves are unchanged. `--per-radio-pn` output at 89_433 changes with them. Each entry's `inburst_target` keeps the real measurement, so `analysis_scripts/continuous_pn_roundtrip.py` still compares the default with real captures; `fit_adjustments` in the file records the procedure, which a plain `fit_pn_curve.py` refit would undo.
+- A data folder without the `iq_path_cubic` block in `pa_gain_mod.json` now stops the generator at 89_433 with the file's name and the ways round it (the generator's own data folder, copying the block, or `--gain-step-mod`). Before, there was no block to miss.
+- `--pa-mod-full` and `--pa-mod-shaped` at 89_433 bring back the gain-step model and say so in the printout, so earlier commands give their earlier output.
+
+### Changed (default output, 89_2400)
+- Five radios keep their own phase-noise curve at 89_2400: 30BF779, 30BF795, 30BF7BE, 30ECBC5 and 30ECB71, listed in `data/pn_curves.json` under `own_curve_default`. Every other radio, and every radio at the other configs, stays on the fleet's median curve. The five were chosen on real spectra: their in-burst tail (200–450 kHz) sits above every other radio's in each run checked (six per session, July and later sessions), and their 300 kHz level moves by less than 0.45 dB between the two sessions. The other radios' curves differ by no more than the fit's own spread. Why: twins with own curves for these five trained nets that score 54.8 % on the later real session and 54.6 % on the 40 MS/s session (12 radios, 5 seeds, per run), against 32.4 % and 38.1 % on the fleet curve; own curves for all 24 radios score the same within the seed ranges (55.3 % and 51.9 %) and higher only on held-out July runs. On the 40 MS/s session the gain is the four radios with a fast tail. With the 24 curves shuffled among the radios the nets score 37.5 % and 36.6 %: the radios with a fast tail keep their scores, and a fast curve on a radio with a slow tail costs more than the curves gain, so the fast curves have to sit on the radios that have them. One radio, 30BF796, drops on the later session (40 % to 18 %, seed ranges overlapping; 41 % to 31 % when 30EAE54, enrolled in the later session's weeks, is left out) and not on the 40 MS/s session.
+- `--pn-far` at 89_2400 gives these five their own far level from `data/pn_far.json`, as `--per-radio-pn` did; the other radios get the fleet median as before.
+- `--per-radio-pn` still gives every radio its own curve. The Python keyword `per_radio_pn` now defaults to `None` (the default above); `False` is the fleet curve for every radio (`--fleet-pn`), `True` every radio's own.
+- A data folder whose `pn_curves.json` has no `own_curve_default` gives every radio the fleet curve, the earlier default, without a message.
+- Scripts that call the generator with its default for one of the five radios at 89_2400 get the new curve on a rerun; `per_radio_pn=False` gives their earlier output. In the measurement repository these are the scripts that use 30BF779, 30BF795 or 30ECB71 as an example radio and can run at 89_2400: `fit_joint.py`, `pilot_full_chain.py`, `build_generalisation_set.py`, `train_test_split.py`, `real_vs_synth_burst.py`, and in `generalisation_work/` `pa_mod_2400_roundtrip.py`, `burst_fm.py`, `cfo_cyclo.py`, `hist_motion.py`, `hist_spectrum.py`, `width_drive.py`, `width_swing.py`. Scripts whose example radio is another one, such as `temporal_match.py` (30BF7B6), change only when given one of the five. The README figures use 30BF7B6 and do not change.
+- In the measurement repository's dataset builder, `--widen pn` keeps its unit (0.9065 dB over the 24 radios) and `--neutralise pn` the same fleet curve. `--population` now draws the 1 kHz level with a spread (0.17 dB over the fleet), and a synthetic radio whose template is one of the five takes that radio's curve shape.
+
+### Added
+- `--match-captures` (Python keyword `match_captures=True`): the flags of the README's closest-match table for the config being generated, from one table in the code (`MATCH_CAPTURES`) that `-h` also prints: 89_433 `--pa-quintic --leak-tail-cal --leak-phase`; 89_2400 `--per-radio-pn --pn-far --leak-tail-cal --leak-phase`; 77_433 `--pa-gain77 --leak-tail-cal --leak-phase`; 77_2400 `--pa-gain77 --per-radio-pn --pn-far --leak-tail-cal --leak-phase`; none at 915 MHz. Output is bit for bit that of the explicit flags (IQ, ground truth and profile, checked at all six configs). `--per-radio-transient` was tested at 89_2400 and left out (README).
+
+### Changed (measurement repository's dataset builder, `--widen pa` with the quintic)
+- `--widen pa` and `--widen pa_im` take their unit from the cubic without the quintic's shift: the fleet spread of each radio's cubic minus its `pa_b_quintic_shift`, the real and imaginary parts each from their own spread. A `pa` value now gives the same spread with or without `--pa-quintic`. Before, the unit came from the cubic as given, which `--pa-quintic` shifts, so it was 2.31 times as large in the real part and 2.12 times in the imaginary part at 89_433 (1.68 and 1.48 at 89_915). A set built now with the quintic at `pa=0.7` has the real-part spread of the earlier quintic sets built at `pa=0.3` to within 1 %, and an imaginary-part spread 10 % wider, since that equivalence was set on the real part. The draws are the same random numbers scaled, and `pa_mod_amp` and `iq_path_c3` in the ground truth follow the run's cubic. Without the quintic the output is unchanged bit for bit, and `--synsess` and `--population` are unchanged also with it. The hidden option `--old-widen-pa-unit` gives the earlier unit (bursts and ground truth bit for bit) and prints how much larger it is. The manifest records the unit used (`widen_pa_unit`) when `--widen pa` or `pa_im` meets the quintic.
+
+### Changed (output with `--leak-tail-cal`)
+- The four `gain_db` constants in `data/leak_tail_cal.json` are refitted under today's defaults, so the twins' null-tail tone reads as on real July again: 89_433 +0.18 → −0.01 dB, 89_2400 +0.72 → +0.49, 77_433 +0.18 → +0.07, 77_2400 kept at +0.26. Tail tone, twin minus real July (fleet median, 24 radios × 20 runs at each radio's July null-tail SNR): before +0.19 / +0.23 / +0.11 / +0.00 dB, after +0.00 / +0.00 / −0.00 / +0.00 dB. `add_dbc` is unchanged. The previous `data/leak_tail_cal.json` (repository history) gives the earlier output.
+
+### Changed (no output change)
+- Data folders: the I/Q-path pair turn follows the code, so it is in both `github_generator/data` and the measurement repository's `data_july_bb60`; the phase-noise refit and the leak constants follow the data they were fitted with, so they are in `github_generator/data` only.
+- `data/pn_curves.json`: new top-level `own_curve_default`, and `in_burst_measurement` now names the median over each radio's first capture session (it named an older source). The curves are unchanged. `fit_pn_curve.py --write` replaces only `curves`, so it keeps the new key.
+- `--iq-path-cubic` is hidden from `-h` and the README option tables. It still works, as above. The Python keyword `iq_path_cubic` now defaults to `None` (the default model); `False` is the gain-step model and `True` asks for the block wherever it is measured.
+- README: new "Effect on training sets" table at 89_433; the closest-match row and its numbers re-measured under today's defaults; block 5, the data and parameter tables and the results figures (regenerated with the new default; at 89_433 the synthetic tangential spread is 3.31° against 3.52° real, before 3.16°) follow the new default. The tail-tone numbers there are those after the refit of the four `data/leak_tail_cal.json` constants above.
+
+## 2026-11-16
+
+Default output changes in the samples between bursts only. `--zero-gap` gives the 2026-11-15 output bit for bit (IQ and ground truth checked for the default and for `--pa-mod-full`, `--pa-mod-shaped`, `--pn-far`, `--channel`, `--channel-per-burst`, `--iq-path-cubic` and `--rx-spur`). The ground truth and the profile are unchanged.
+
+### Changed (default output)
+- The gap between bursts (25 samples plus the clock drift) is now more null tail: the leakage tone and carrier offset continued on the burst's own phase, through the channel with `--channel`, plus the receiver DC and noise at the burst's level, from a stream of its own so every other random draw is unchanged. Before, these samples were exact zeros before the receive filter, so about 14 samples per gap sat 10–24 dB below the noise. Real captures hold the null tail's noise and tone there: the transmitter loops a 6525-sample file whose last samples are zeros. Checked against real 30BF779 captures (later session, 761 bursts): the power per sample now follows real within about ±0.5 dB through the gap at 89_433 and 77_433, and the tone carries on through it (projection on the continued tone 0.94 at 77_433 and 1.00 at 89_2400, real 0.99 and 0.93, before 0.00; at 89_433 the real tone is too weak to measure). The stored 6500-sample bursts move by −74 to −84 dB of the signal, through the receive filter's side taps.
+
+### Changed (no output change)
+- A missing data file now stops the generator with the file's name and folder. Before, a missing ripple, preamble, phase-noise, leakage or gain-89 file made the generator run an older signal chain without saying so. `data/rx_spur.json` is checked only with `--rx-spur`.
+- A data file rewritten during a run is read again (the cache follows the file's modification time and size). The taps file is read once per profile instead of three times.
+- Each optional block's random stream now has a named tag, so a new block cannot share a stream by accident. Every existing stream is the same as before.
+- A burst that the clock drift would push outside the capture now stops with an error. It needs a clock offset of about 1300 ppm over 762 bursts.
+- `pyfftw` is an optional, commented-out line in `requirements.txt`; the generator never needed it.
+- The data folder, the data-file paths and the receive filters are read when first used instead of at import, so `SG_DATA_DIR` and the `SG_*_FILE` overrides take effect when set after `import synth_dataset`. Builder workers inherit the environment and see the same values. A path a script assigns to the module (`sd.TAPS = ...`, `sd.LOG = ...`) still wins over the environment, and `sd.TAPS`, `sd.RX_FIR` and the rest still read as module attributes. The filters are cached per version of their file and handed out read-only. A missing receive filter now stops the generator at first use with the file's name, where before importing the module failed with `FileNotFoundError`.
+
+## 2026-11-15
+
+Default output unchanged (checked bit for bit against the 2026-11-14 code, 89_433, 3 runs, same thread setting).
+
+### Added
+- `--iq-path-cubic` (89_433, opt-in): the gain-89 modulation as the I/Q-path compression product (formerly PA modulation), `κ_j·(c3·conj(s)³ + c3_env·|s|²·conj(s)³) + conj(κ_j)·(s5·s⁵ + s5_env·|s|²·s⁵)` at the PA output, before the ISI taps, with the PA's output gain, `κ_j = −0.945·a·r_j`, with the existing phasor, start phase and per-radio strength `a`. It replaces the gain step, the cubic and tap swings, the in-band swing and the broadband part. Fitted jointly on real July 89_433 bursts (`pa_gain_mod.json` `iq_path_cubic`). Truth: `iq_path_c3_re` / `iq_path_c3_im` = `κ` at the run's first burst. The counter-rotating pair (`s5`, `s5_env`) is per radio (`pair_per_radio`, real July 24 radios × 20 runs × 50 bursts: split-half r 0.96–0.99, real parts carry to the later session r 0.94 / 0.91 and HR 0.99 / 0.96), stored × 1.079 at +1.95° for the generator's measured readback; radios not in the table (`--population`, build-your-own) use the fleet pair 0.2766−0.0735j / −0.1495+0.0311j, calibrated the same way. Truth also gives the pair used: `iq_path_s5_re/_im`, `iq_path_s5_env_re/_im`. Read back per radio on twins (24 radios, 10 and 50 bursts per run), against real July: r +0.999 / +0.982 / +0.996 / +0.982 on the four parts, counter-rotating level r +0.998, fleet s5 re 0.2533 / 0.2548. Over the cycle the per-radio swing of the symbol magnitude width follows real at r 0.94 and of its centre at r 0.95 (0.64 and 0.76 with the fleet pair). The term is built from the PA input without its phase noise and then given the burst's phase noise, as the I/Q paths come before the mixer, so the product turns with the signal. Inert at other configs. The existing `--pa-mod*` flags and truth fields keep their names.
+  Checked on 24 twins × 10 runs × 50 bursts (`D:/bursts/iqc_rt5b`) with the same fits as real July, twin / real: K 0.0470 / 0.0468, burst-to-burst deviation explained 95 % on both, per-radio pair r 0.999 / 0.987 / 0.997 / 0.987 on the four parts, counter-rotating level r 0.996. Earlier checks with the uncalibrated fleet pair (24 × 40 runs): data gain line 0.0504 / 0.0515, deviation −24.27 / −24.24 dB, regrowth swing over the cycle 2.15 / 2.17 dB. Building the term before the phase noise brought the once-per-cycle swing of the leftover tangential variance from 29 % to 2.1 % (real 1.5 %) and the twice-per-cycle swing of the leftover radial variance from 22 % to 1.5 % (real 2.8 %). Known gap: the symbol histograms move more than on real. The |symbol| width swings 1.22 % once per modulation cycle against 1.03 % on real. The phase width swings 0.09° against 0.03° once per cycle and 0.16° against 0.06° twice per cycle. Two parts of the real signal are not modelled. Real bursts carry two small parts that turn at twice the modulation rate, each 49 dB below the signal and nearly equal across radios. On real, a small part of the main term also follows the fixed phase pattern of the symbols. Both sit 25 dB below the main term. Not in the closest-match row: `--pa-mod-full --pa-mod-shaped` is closer on the symbol histograms.
+
+### Changed (options and docs only; no output changes)
+- `-h` lists the options in four groups (basics, variation, optional blocks, closer match). The options that reproduce earlier versions are hidden but still work (see "Reproducing earlier versions" above).
+- Renamed: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. The old spellings are still accepted, and the Python keyword arguments (`pa_mod`, `pa_77`, `leak_cal`) are unchanged.
+- "PA modulation" is now "gain-89 modulation (I/Q-path compression product)" in the help, the README and the `--dry-run` printout.
+- `--dry-run` no longer names hidden options. It says what is used.
+- The README's signal-chain figure is now `figures/signal_chain_flags.png` (`analysis_scripts/fig_signal_chain.py`). It uses the README's block numbers, colours each block by its default parameter source, and shows the options beside the block they act on. The old `figures/signal_chain.png` is no longer referenced.
+- README: the closest-match rows drop `--rx-tail-fir` (inert with the shipped data). A new note says those flags are for matching real captures, not for training sets. `--pa-b-scale` is identified as a dataset-builder option. The 915 MHz rate is −2.39 Hz everywhere.
+
+## 2026-11-14
+
+Default output unchanged (checked bit for bit against the f66b1b3 code on the current data, 89_433, 3 runs). Output with `--channel` changes (realisation indices; see Fixed).
+
+### Fixed
+- `--channel`: every config of a radio got the same channel realisation in every run, because the channel seed came only from the main random stream, whose state repeats across configs for one `--seed`. A multi-band or two-gain set had perfectly correlated fading across its configs. The radio and config now go into the seed, so each draws its own. No reported result used the hook.
+- `--old-leakage` draws the same leakage levels as before 2026-11-12 again (checked: identical `lo_leak_dbc` in the ground truth against commit f66b1b3 with its data, 77_2400, 3 runs). The log keeps the values read +-5 Hz around the x^4 CFO as `lo_leakage_dbc_win5`, and `--old-leakage` reads them. Like every mode, its output since 2026-11-12 still differs through the IQ draws; the f66b1b3 `data/` reproduces it bit for bit. The fallback for a session missing from `lo_leakage.json` reads the current `lo_leakage_dbc`.
+- `profile_from_log(channel_per_burst=..., channel_fade=...)` parses strings (`'0'`/`'1'`, `'true'`/`'false'`), so `build_burst_dataset.py --profile-kw channel_per_burst=0` is off. Either flag without `channel` now raises `ValueError` there as well as on the command line. `build_burst_dataset.py --profile-kw` now reads true/false, yes/no and on/off (any case) as booleans for every flag, not only 0/1.
+
+### Added
+- With `--channel-per-burst`, the ground truth adds `chan_fade_db_burst`: each generated burst's in-band power change, i.e. its SNR shift under `--channel-fade`. `chan_fade_db` stays the run mean.
+- `profile.json` records the bank file a channel run used (`channel.path`), so a run made with `SG_CHANNEL_DIR` traces to its bank.
+- README: the `mix` bank, `SG_CHANNEL_DIR`, a channel step in the block list, and a note that data echoes fill the start of the null tail up to the bank's longest delay (151 samples at TDL-A 3000 ns). A null-tail estimator over the whole tail reads up to 20 dB wrong there. Also a note that burst detection on per-burst faded output misses the deep fades (in a 24-radio check, the stored bursts' fades averaged +1.6 to +2.6 dB, against generated fades from about -10 to +5 dB).
+
+## 2026-11-13
+
+Default output unchanged (checked bit for bit with the flag off, 89_433, 3 runs).
+
+### Added
+- `--channel NAME` (EXPERIMENTAL): a propagation channel between transmitter and receiver, from a 3GPP TDL tap bank in `data/channels/`. The banks hold TDL-A at 30 to 3000 ns and TDL-D at 30 and 300 ns. They are made with Sionna (`make_channel_bank.py`) and applied with NumPy (`channel_bank.py`), so the generator needs no Sionna or torch.
+  - **Where:** in each burst, after the TX leakage and before CFO, RX DC, the sampling clock and noise. The leakage goes through the channel and the receiver's own terms do not. Phase noise stays on the continuous stream. With delay spreads of a few samples or less, the order of the two makes no measurable difference.
+  - **Realisations:** one per run by default. `--channel-per-burst` draws a new one every burst (block fading).
+  - **Power:** by default each burst's data power is restored after the channel, so the SNR is as set. With `--channel-fade` the noise stays referenced to the power before the channel, so each burst's SNR moves with its channel gain.
+  - **Draws:** the realisations come from their own random substream, so switching the channel on moves no other draw.
+  - **Ground truth:**
+    - `chan_idx`: -1 when per burst.
+    - `chan_seed`: the per-burst indices are `channel_bank.pick(bank, default_rng([chan_seed, 3]), n_bursts)`.
+    - `chan_gain_db`: the bank's wideband gain.
+    - `chan_fade_db`: the in-band power change the bursts actually saw, which can differ from `chan_gain_db` by 1-2 dB. With `--channel-fade` it is the SNR change.
+    - `chan_rms_delay_ns`.
+
+    With the channel off these fields are absent.
+  - **Reading a channel run back:** the leakage tone goes through the channel, so on a channel run the null-tail SNR and tone level do not read back `snr_db` and `lo_leak_dbc`. The added receiver noise is correct.
+  - Checked by session 5e:
+    - A unit-tap bank gives output identical to no channel in all four modes.
+    - With real banks, every other draw is unchanged.
+    - With SNR as set, data power and noise are within 0.001 dB of no channel.
+    - With `--channel-fade`, the noise is unchanged and the data power moves by the realised gain.
+- `build_burst_dataset.py --profile-kw` now passes non-numeric values as names, e.g. `channel=tdla_300ns`.
+
+## 2026-11-12 (second update)
+
+**Default output changes, through the IQ imbalance draws only** (this holds for the default; see the 2026-11-14 entry for `--old-leakage`). Previous output: `SG_DATA_DIR` pointing at the `data/` of commit f66b1b3 (checked bit for bit, 89_433, 3 runs).
+
+### Changed
+- `data/radio_characterisation.json`: IQ amplitude and phase, amp and phase spread (and their kurtosis), and the LO leakage fields (`lo_leakage_dbc`, `lo_leakage_freq_hz`, `lo_leakage_floor_dbc`, `lo_drift_span_hz`) re-estimated for all 14,400 runs. The other fields (CFO, clock, SNR, RX DC, temperatures) are unchanged byte for byte.
+  - The characteriser now samples each burst's symbols with an exact fractional delay of the whole burst instead of linear interpolation. Linear interpolation smeared each symbol by an amount that depended on the clock phase. With the TX and RX clocks about 1 ppm apart, that phase wraps several times a second (5.8 Hz at +1.15 ppm), so the per-run estimates cycled with it and read high.
+  - Amp spread at 77_433 drops from 2.88 to 2.43 % (fleet median). The run-to-run sd of the IQ estimates falls by up to 20 %: IQ phase at 77_2400 goes from 0.096 to 0.077 deg.
+  - The generator draws IQ from these per-run values, so its IQ spread is now correspondingly smaller.
+- The log's LO leakage fields still came from the old +-5 Hz search window. The tone sits 3-19 Hz from the CFO at 915 and 2450 MHz, so those values were 7-29 dB too low (median change +27.2 dB at 77_2400, +28.7 at 89_2400, +12.9 at 89_915, +6.0 at 77_915). The default never reads them, because `data/lo_leakage.json` covers every session. Two paths do read `lo_leakage_dbc`: `--old-leakage`, and the fallback for a session missing from `lo_leakage.json`. As shipped on this date, `--old-leakage` therefore no longer reproduced earlier output; fixed 2026-11-14. `lo_drift_span_hz` changed in 5,119 runs and is read only by the figures.
+
+### Checked, no refit needed
+- The opt-ins sized against twins built with the previous receive frame (2026-11-11) still match real July in the new frame (24 radios, 20 runs per radio):
+  - `--pa-77`: cubic within 0.2 radio sd at 77_433 and 77_2400.
+  - `--leak-cal`: tail tone -0.03 / -0.05 / +0.06 / +0.18 dB at 89_433 / 89_2400 / 77_433 / 77_2400.
+  - `--leak-phase`: fleet offset under 1.2 deg, per-radio r 0.98-1.00.
+  - `--pn-far`: 0.75-1.6 MHz tangential residual -0.09 dB, against -0.43 dB in the previous frame.
+- `--pa-quintic` at 89_433 needs no refit either. Like the 89_915 entries, it stores differences inside the raw-capture fit.
+- At 89_2400 the residual above 1.6 MHz now reads 1.0 dB above real (-0.12 dB before). This is the default receive frame, not `--pn-far`, whose range ends at 1.5 MHz.
+- `--pa-b-scale` for the 433 recipe, read with the burst features against the mean of real July runs 21-100: the cubic still reads 0.0056 low at scale 1.0 (0.93 radio sd), so about 1.03. The 2026-11-11 read against one real run with the same payload gave 1.014. The value is left to dev-session scoring; the README now gives both.
+
+### Figures
+- Redrawn from the current data and generator:
+  - `results_30BF7B6_{psd,constellation,deviation}.png` (`--per-radio-nuisance`). 89_433 tangential spread is 3.16 deg synthetic against 3.52 real.
+  - `A4s_radio_population_bars_core.png`, which now has the correct leakage and spread rows.
+  - `A4s_session_replication_z_core.png`.
+  - `A4s_input_distributions_30BF779_{77,89}_433.png`.
+- Not redrawn: `A4s_fitted_blocks_dist_30BF779_89_433.png` and `data/fitted_blocks_30BF779_89_433.npz`. They use the later session's own taps (`repeat_taps.json`), still fitted in the previous receive frame.
 
 ## 2026-11-12
 

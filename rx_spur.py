@@ -93,6 +93,8 @@ def estimate_rx_spur(rx, tx_burst, fs=5e6, pre_len=500, data=slice(500, 5500),
     f0 = np.median([_x4_cfo(rx[s:s + L][data], fs) for s in st[::5]])
     n_all = np.arange(len(rx))
     xc = rx * np.exp(-2j * np.pi * f0 * n_all / fs)
+    # found again on the CFO-corrected stream: the chirp preamble's correlation peak moves
+    # with CFO (+6 / -1 samples at 2400 MHz), so these are the starts the fit should use
     st = _starts(xc, tx_burst[:pre_len], L)[:n_bursts]
     B = np.array([xc[s:s + L] for s in st])
     B *= np.exp(-1j * np.angle(np.sum(B[:, :pre_len] * np.conj(tx_burst[:pre_len]), axis=1)))[:, None]

@@ -22,8 +22,13 @@ Run:  python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 50
 from __future__ import annotations
 
 import argparse
+import functools as _ft
+import hashlib
 import json
+import os
 import re
+import sys
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,11 +36,6 @@ import numpy as np
 import scipy.signal
 
 BASE = Path(__file__).resolve().parent
-# Data folder. SG_DATA_DIR swaps the whole folder (e.g. a refit on training
-# sessions only); each file's own SG_*_FILE override applies on top.
-import os
-DATA = Path(os.environ.get("SG_DATA_DIR", str(BASE / "data")))
-import sys
 sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "PA_modelling_with_GMP"))
 from cel_signal_gen_lib.core.filter_design import srrc_design
@@ -43,6 +43,8 @@ from cel_signal_gen_lib.impairments.hardware import (
     add_cfo, add_iq_imbalance, add_symbol_clock_phase, add_phase_noise,
     add_decimation_filter, _decimation_taps, add_pa_nonlinearity)
 from cel_signal_gen_lib.impairments.channel import add_awgn_snr
+import channel_bank as _chb                                         # NumPy only
+from rx_spur import add_rx_spur
 
 # ── waveform geometry (matches the capture campaign) ────────────────────────
 FS, SPS, BETA, SPAN = 5e6, 5, 0.35, 10
@@ -52,15 +54,6 @@ BURST_SPACING = 6525
 # Unused; kept for scripts that import them. The receive filter in use is RX_FIR.
 RX_BANDWIDTH = 3.75e6
 RX_STOP_DB = 80.0
-# BB60 receive (anti-alias) filter: an order-10 elliptic fitted to the measured
-# response (the receiver's quiet-region PSD), realised as a 601-tap zero-phase
-# FIR and applied once. The elliptic keeps the flat ~-75 dB stopband shelf the
-# real receiver shows; zero phase adds no in-band distortion the ISI taps would
-# have to explain. Fit: rms 1.97 dB across bands. Its passband rise (+0.42 dB at
-# 500 kHz) is the elliptic's 1 dB equal ripple: real null-tail noise is flat
-# there. Used for the signal only by data fitted with the passband divided out
-# ("_bb60_equalised") or with --bb60-passband; the shipped data use RX_FIR_TAIL.
-RX_FIR = np.load(DATA / "bb60_rx_fir_5msps_n10.npy")
 
 
 def _flat_passband(h, fs=5e6, f_flat=0.9e6, nfft=1 << 16):
@@ -81,15 +74,6 @@ def _flat_passband(h, fs=5e6, f_flat=0.9e6, nfft=1 << 16):
     return np.roll(g, c)[:len(h)]
 
 
-RX_FIR_FLAT = _flat_passband(RX_FIR)
-# --rx-tail-fir: the filter the AWGN goes through, a zero-phase 601-tap FIR with the real null-tail
-# noise spectrum of the July captures (flat to 1.7 MHz, -1.7 dB at 1.80, -8.4 at 1.90, -24.8 at 2.00,
-# -63 at 2.10 MHz; the four gain-89 / gain-77 configs agree within 0.3 dB), RX_FIR's stopband beyond
-# 2.15 MHz. Through RX_FIR the noise sits 0.9 dB high at 0.8-1.0 MHz and cuts off ~0.15 MHz late
-# against the real tails. The signal goes through whichever filter the ripple file says its fits
-# were made with ("_fit_rx": "tail" -> this one, signal and noise alike).
-RX_FIR_TAIL = (np.load(DATA / "bb60_rx_fir_tail_5msps.npy")
-               if (DATA / "bb60_rx_fir_tail_5msps.npy").exists() else None)
 # Additive Gaussian floor after the filter, dB relative to the in-band noise.
 # An empirical constant that matches the real far-band level; not a quantiser
 # model, and its mechanism is open.
@@ -107,36 +91,150 @@ PREAMBLE = np.exp(-1j * np.pi * _ZC_ROOT * _zc_n * _zc_n / _ZC_N)
 SRRC = srrc_design(SPS, SPAN, BETA)
 MF_DELAY = len(SRRC) // 2
 
-LOG = DATA / "radio_characterisation.json"
+# ── Data folder, file paths and receive filters, read at first use ──────────
+# SG_DATA_DIR swaps the whole data folder (e.g. a refit on training sessions only), and each
+# file's own SG_*_FILE override applies on top. They are read when used, not at import, so
+# setting the environment after `import synth_dataset` takes effect, and the builder's worker
+# processes, which inherit the environment, see the same values. A script may also assign one
+# (sd.TAPS = path): an assigned value wins over the environment. Outside readers get each one
+# as a module attribute (sd.TAPS, sd.LOG, sd.RX_FIR, ...), through __getattr__ below. The
+# filters are cached per version of their file and handed out read-only.
+def _data_path(env, name):
+    return Path(os.environ.get(env, str(_setting("DATA") / name)))
 
-# Optional, shared with the fitting scripts:
-#   SG_RUN_SUBSET  JSON list of run numbers: use only those real runs
-#   SG_TAPS_FILE   alternative taps file
-def _sg_subset():
-    import os, json as _j
-    p = os.environ.get("SG_RUN_SUBSET")
-    if not p:
-        return None
-    return {f"run_{int(n):03d}" for n in _j.loads(Path(p).read_text())}
 
-
-TAPS = Path(os.environ.get("SG_TAPS_FILE", str(DATA / "isi_taps.json")))
-
-# Measured settling shape (phase only, degrees, mean-removed over the data
-# portion), used only for the (radio, config) pairs listed in the file's
-# applies_to block; everywhere else the fitted cubic is used. Interpolated
-# linearly, end values held. SG_SHAPE_FILE overrides the path.
-import os as _os_sh
-import functools as _ft
+def _file_key(path):
+    """(path, mtime_ns, size), or (path, None, None) for a missing file."""
+    path = Path(path)
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return path, None, None
+    return path, st.st_mtime_ns, st.st_size
 
 
 @_ft.lru_cache(maxsize=None)
-def _load_versioned(path, fmt, key="format_version", why=""):
-    """A versioned JSON data file, parsed once per process, or None if it does
-    not exist. A different format version raises (`why` is appended)."""
+def _npy_at(path, mtime_ns, size):
+    if mtime_ns is None:
+        return None
+    a = np.load(path)
+    a.setflags(write=False)
+    return a
+
+
+@_ft.lru_cache(maxsize=None)
+def _flat_at(path, mtime_ns, size):
+    a = _flat_passband(_npy_at(path, mtime_ns, size))
+    a.setflags(write=False)
+    return a
+
+
+def _rx_fir_key():
+    k = _file_key(_setting("DATA") / "bb60_rx_fir_5msps_n10.npy")
+    if k[1] is None:
+        raise SystemExit(f"data file {k[0].name} is missing (looked in {k[0].parent}). The generator "
+                         "needs it for the default signal chain; check SG_DATA_DIR.")
+    return k
+
+
+def _rx_fir_flat():
+    g = globals()
+    if "RX_FIR" in g:                       # a script's own RX_FIR
+        return _flat_passband(g["RX_FIR"])
+    return _flat_at(*_rx_fir_key())
+
+
+_SETTINGS = {
+    "DATA": lambda: Path(os.environ.get("SG_DATA_DIR", str(BASE / "data"))),
+    "LOG": lambda: _setting("DATA") / "radio_characterisation.json",
+    # ISI taps, PA and transient fits per radio/config; SG_TAPS_FILE points at another file
+    # (the fitting scripts use it so a subset fit does not overwrite the shipped one)
+    "TAPS": lambda: _data_path("SG_TAPS_FILE", "isi_taps.json"),
+    # channel banks sit beside this script, not under SG_DATA_DIR, so an older data folder
+    # still finds them
+    "CHANNEL_DIR": lambda: Path(os.environ.get("SG_CHANNEL_DIR", str(BASE / "data" / "channels"))),
+    # Measured settling shape (phase only, degrees, mean-removed over the data
+    # portion), used only for the (radio, config) pairs listed in the file's
+    # applies_to block; everywhere else the fitted cubic is used. Interpolated
+    # linearly, end values held. SG_SHAPE_FILE overrides the path.
+    "SHAPE_FILE": lambda: _data_path("SG_SHAPE_FILE", "srrc_settling_shape_for_generator.json"),
+    "RIPPLE_FILE": lambda: _data_path("SG_RIPPLE_FILE", "srrc_ripple_per_config.json"),
+    "PREAMBLE_FILE": lambda: _data_path("SG_PREAMBLE_FILE", "srrc_preamble_transient.json"),
+    "PN_CURVES_FILE": lambda: _data_path("SG_PN_CURVES_FILE", "pn_curves.json"),
+    # --pn-sample-rate: curves to the sample-rate Nyquist, drawn at the sample rate (fit_pn_curve.py)
+    "PN_CURVES_FS_FILE": lambda: _data_path("SG_PN_CURVES_FS_FILE", "pn_curves_fs.json"),
+    "RX_SPUR_FILE": lambda: _data_path("SG_RX_SPUR_FILE", "rx_spur.json"),
+    "PA_MOD_FILE": lambda: _data_path("SG_PA_MOD_FILE", "pa_gain_mod.json"),
+    "LEAK_FILE": lambda: _data_path("SG_LEAK_FILE", "lo_leakage.json"),
+    # BB60 receive (anti-alias) filter: an order-10 elliptic fitted to the measured
+    # response (the receiver's quiet-region PSD), realised as a 601-tap zero-phase
+    # FIR and applied once. The elliptic keeps the flat ~-75 dB stopband shelf the
+    # real receiver shows; zero phase adds no in-band distortion the ISI taps would
+    # have to explain. Fit: rms 1.97 dB across bands. Its passband rise (+0.42 dB at
+    # 500 kHz) is the elliptic's 1 dB equal ripple: real null-tail noise is flat
+    # there. Used for the signal only by data fitted with the passband divided out
+    # ("_bb60_equalised") or with --bb60-passband; the shipped data use RX_FIR_TAIL.
+    "RX_FIR": lambda: _npy_at(*_rx_fir_key()),
+    # RX_FIR with its passband divided out (_flat_passband), for fits that already hold it
+    "RX_FIR_FLAT": _rx_fir_flat,
+    # --rx-tail-fir: the filter the AWGN goes through, a zero-phase 601-tap FIR with the real null-tail
+    # noise spectrum of the July captures (flat to 1.7 MHz, -1.7 dB at 1.80, -8.4 at 1.90, -24.8 at 2.00,
+    # -63 at 2.10 MHz; the four gain-89 / gain-77 configs agree within 0.3 dB), RX_FIR's stopband beyond
+    # 2.15 MHz. Through RX_FIR the noise sits 0.9 dB high at 0.8-1.0 MHz and cuts off ~0.15 MHz late
+    # against the real tails. The signal goes through whichever filter the ripple file says its fits
+    # were made with ("_fit_rx": "tail" -> this one, signal and noise alike).
+    # None if its file is missing.
+    "RX_FIR_TAIL": lambda: _npy_at(*_file_key(_setting("DATA") / "bb60_rx_fir_tail_5msps.npy")),
+    "SG_SUBSET": lambda: _sg_subset(),
+}
+
+
+def _setting(name):
+    """One of _SETTINGS: a value a script assigned to the module, else read now."""
+    g = globals()
+    return g[name] if name in g else _SETTINGS[name]()
+
+
+def __getattr__(name):                      # sd.TAPS etc. for outside readers (PEP 562)
+    if name in _SETTINGS:
+        return _SETTINGS[name]()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | set(_SETTINGS))
+
+
+
+def _sg_subset():
+    """SG_RUN_SUBSET (shared with the fitting scripts): a JSON file listing run numbers, so
+    only those real runs are used; None without it."""
+    p = os.environ.get("SG_RUN_SUBSET")
+    if not p:
+        return None
+    return {f"run_{int(n):03d}" for n in json.loads(Path(p).read_text())}
+
+
+
+def _load_versioned(path, fmt, key="format_version", why="", optional=False):
+    """A versioned JSON data file, parsed once per version of the file (a script that
+    rewrites it and reads it back in the same process gets the new content). A missing
+    file raises, since the generator would otherwise run an older chain without saying
+    so; optional=True (files read only by an opt-in) returns None instead. A different
+    format version raises (`why` is appended)."""
     path = Path(path)
     if not path.exists():
-        return None
+        if optional:
+            return None
+        raise SystemExit(f"data file {path.name} is missing (looked in {path.parent}). The generator "
+                         "needs it for the default signal chain; check SG_DATA_DIR or the SG_*_FILE "
+                         "override that points here.")
+    st = path.stat()
+    return _load_versioned_at(path, st.st_mtime_ns, st.st_size, fmt, key, why)
+
+
+@_ft.lru_cache(maxsize=None)
+def _load_versioned_at(path, mtime_ns, size, fmt, key, why):
     d = json.loads(path.read_text())
     if d.get(key) != fmt:
         raise SystemExit(f"{path.name}: format_version is {d.get(key)!r}, this generator "
@@ -144,17 +242,51 @@ def _load_versioned(path, fmt, key="format_version", why=""):
     return d
 
 
+# --channel: propagation channel tap banks (channel_bank.py / make_channel_bank.py, Sionna TDL at the
+# capture rate). Looked up beside this script, not under SG_DATA_DIR, so an older data folder still
+# finds them. A name is either a path or the short form "tdla_300ns" -> chan_tdla_300ns_5msps.npz.
+
+
+@_ft.lru_cache(maxsize=None)
+def _channel_bank(name):
+    """The tap bank for a --channel name (cached)."""
+    cand = [Path(name), _setting("CHANNEL_DIR") / name, _setting("CHANNEL_DIR") / f"chan_{name}_5msps.npz"]
+    path = next((c for c in cand if c.is_file()), None)
+    if path is None:
+        have = sorted(p.stem for p in _setting("CHANNEL_DIR").glob("chan_*.npz"))
+        raise SystemExit(f"--channel {name}: no such bank in {_setting('CHANNEL_DIR')} (have: {', '.join(have)})")
+    bank = _chb.load_bank(path)
+    if abs(float(bank["fs"]) - FS) > 1e-6 * FS:
+        raise SystemExit(f"--channel {name}: bank is at {bank['fs'] / 1e6:g} MS/s, the generator at {FS / 1e6:g}")
+    # the resolved file, recorded in the profile so a run traces to its bank (SG_CHANNEL_DIR)
+    # (relative to the repository when it is the shipped one, so profiles carry no local path)
+    _rp = path.resolve()
+    bank["path"] = (_rp.relative_to(BASE.resolve()).as_posix()
+                    if _rp.is_relative_to(BASE.resolve()) else str(_rp))
+    return bank
+
+
+def _as_bool(x):
+    """A flag given as a bool, a number or a string ('0'/'1', 'true'/'false', 'yes'/'no')."""
+    if isinstance(x, str):
+        s = x.strip().lower()
+        if s in ("1", "true", "yes", "on"):
+            return True
+        if s in ("0", "false", "no", "off", ""):
+            return False
+        raise ValueError(f"not a boolean: {x!r}")
+    return bool(x)
+
+
 def _opt_in_json(name, flag):
     """An opt-in's data file. A missing file raises: a silent fallback would leave the
     flag doing nothing."""
-    path = DATA / name
+    path = _setting("DATA") / name
     if not path.exists():
-        raise SystemExit(f"{flag}: data/{name} is missing (data folder {DATA})")
+        raise SystemExit(f"{flag}: data/{name} is missing (data folder {_setting('DATA')})")
     return json.loads(path.read_text())
 
 
-SHAPE_FILE = Path(_os_sh.environ.get("SG_SHAPE_FILE",
-                  str(DATA / "srrc_settling_shape_for_generator.json")))
 # Bump only after re-reading the file and re-checking the routing: a format
 # change otherwise fails silently (falls back to the cubic).
 SHAPE_FORMAT = 4
@@ -165,8 +297,6 @@ SHAPE_FORMAT = 4
 # the taps fitted alongside it ('ripple_fit'); taps fitted without it already
 # contain part of the band shape, so the generator raises if that block is
 # missing.
-RIPPLE_FILE = Path(_os_sh.environ.get(
-    "SG_RIPPLE_FILE", str(DATA / "srrc_ripple_per_config.json")))
 RIPPLE_FORMAT = 1
 
 
@@ -174,16 +304,12 @@ RIPPLE_FORMAT = 1
 # The settling cubic is fitted on the data portion only; over the preamble the
 # measured fleet profile is used instead (measure_preamble_transient.py),
 # spliced in by _splice_preamble. --cubic-preamble extrapolates the cubic.
-PREAMBLE_FILE = Path(_os_sh.environ.get(
-    "SG_PREAMBLE_FILE", str(DATA / "srrc_preamble_transient.json")))
 PREAMBLE_FORMAT = 1
 
 
 def _preamble_transient(cfg_dir):
-    """{"t", "phi_deg"} for this config, or None."""
-    d = _load_versioned(PREAMBLE_FILE, PREAMBLE_FORMAT)
-    if d is None:
-        return None
+    """{"t", "phi_deg"} for this config, or None if the file has none for it."""
+    d = _load_versioned(_setting("PREAMBLE_FILE"), PREAMBLE_FORMAT)
     c = d["configs"].get(cfg_dir)
     return None if c is None else {"t": d["t"], "phi_deg": c["phi_deg"]}
 
@@ -242,7 +368,7 @@ def _transient_shape(cfg_dir, src):
     cubic to a median 3-13 % of its size. Computed from the taps file in use.
     Returns 3 complex coefficients, or None (fewer than 3 radios).
     --full-transient uses each radio's own cubic instead."""
-    return _transient_shape_cached(str(TAPS), cfg_dir, src)
+    return _transient_shape_cached(str(_setting("TAPS")), cfg_dir, src)
 
 
 def _transient_level(settling, shape):
@@ -269,7 +395,7 @@ def _transient_fleet(cfg_dir, src):
     """(mean, sd) of the transient level over the fleet (deg). The level does not
     follow the radio from one capture session to the next (r ~ 0 across sessions,
     generalisation_work/session_drift.py), so fingerprint-only draws it per run."""
-    return _transient_fleet_cached(str(TAPS), cfg_dir, src)
+    return _transient_fleet_cached(str(_setting("TAPS")), cfg_dir, src)
 
 
 ISI_LAGS = [-1, 1]
@@ -308,7 +434,7 @@ def _isi_base(cfg_dir, src):
     of the radio-to-radio variance; the shift follows the capture session.
     Computed from the taps file in use. Returns (A, fleet sd of the shift in
     kHz, {radio: shift}) or None. --raw-taps uses each radio's own taps."""
-    return _isi_base_cached(str(TAPS), cfg_dir, src)
+    return _isi_base_cached(str(_setting("TAPS")), cfg_dir, src)
 
 
 def _isi_taps_from_shift(base, shift_khz):
@@ -317,12 +443,10 @@ def _isi_taps_from_shift(base, shift_khz):
 
 
 def _ripple_fir(cfg_dir):
-    """Complex FIR for this config's ripple, or None if none is in scope."""
-    d = _load_versioned(RIPPLE_FILE, RIPPLE_FORMAT, key="_format_version",
+    """Complex FIR for this config's ripple, or None if the file has none for it."""
+    d = _load_versioned(_setting("RIPPLE_FILE"), RIPPLE_FORMAT, key="_format_version",
                         why="The FIR convention or band may have changed; refusing to "
                             "inject a curve written for a different contract.")
-    if d is None:
-        return None
     c = d["configs"].get(cfg_dir)
     if c is None:
         return None
@@ -333,19 +457,33 @@ def _ripple_fir(cfg_dir):
 # bursts share the slow LO wander. Fitted (fit_pn_curve.py) to the in-burst
 # symbol deviation (per radio) and the burst-to-burst preamble phase (fleet-
 # common below ~200 Hz). --per-burst-pn: the older per-burst mask.
-PN_CURVES_FILE = Path(_os_sh.environ.get(
-    "SG_PN_CURVES_FILE", str(DATA / "pn_curves.json")))
 PN_CURVES_FORMAT = 1
 
 
-def _pn_curve(radio, cfg_dir):
-    """[(f_hz, S_phi dB)] for this radio/config, or None. radio=None returns
-    every curve of the config, as a list."""
-    d = _load_versioned(PN_CURVES_FILE, PN_CURVES_FORMAT,
+def _pn_curves_file(fs=False):
+    """pn_curves.json (drawn at the symbol rate, np.interp to the sample rate) or, with fs
+    (--pn-sample-rate), pn_curves_fs.json (drawn at the sample rate, knots to FS/2). Each file
+    carries its draw rate in 'drawn_at' (absent = symbol rate), so neither can stand in for the other."""
+    key = "PN_CURVES_FS_FILE" if fs else "PN_CURVES_FILE"
+    if fs and not _setting(key).exists():
+        raise SystemExit(f"--pn-sample-rate: {_setting(key).name} is missing (looked in {_setting(key).parent}); "
+                         "it holds the curves this option draws (fit_pn_curve.py). Without the option the "
+                         "default curves in pn_curves.json are used.")
+    d = _load_versioned(_setting(key), PN_CURVES_FORMAT,
                         why="Units or interpolation may have changed; refusing to inject "
                             "a curve written for a different contract.")
-    if d is None:
-        return None
+    want = "sample_rate" if fs else "symbol_rate"
+    if d.get("drawn_at", "symbol_rate") != want:
+        raise SystemExit(f"{_setting(key).name} holds curves drawn at the {d.get('drawn_at', 'symbol_rate')}, "
+                         f"this run draws at the {want}"
+                         + (" (--pn-sample-rate needs pn_curves_fs.json from fit_pn_curve.py)" if fs else ""))
+    return d
+
+
+def _pn_curve(radio, cfg_dir, fs=False):
+    """[(f_hz, S_phi dB)] for this radio/config, or None if the file has none. radio=None returns
+    every curve of the config, as a list. fs: the --pn-sample-rate curves."""
+    d = _pn_curves_file(fs)
     if radio is None:
         return [[list(map(float, p)) for p in c["curve"]]
                 for k, c in d.get("curves", {}).items() if k.endswith(f"/{cfg_dir}")]
@@ -355,12 +493,21 @@ def _pn_curve(radio, cfg_dir):
     return [list(map(float, p)) for p in c["curve"]]
 
 
-def _pn_fleet_curve(cfg_dir):
+def _pn_own_default(radio, cfg_dir, fs=False):
+    """True if this radio keeps its own curve by default: listed for the config in pn_curves.json
+    'own_curve_default' (since 2026-11-17, 89_2400: the five radios whose fast in-burst tail stands
+    clear of the fit's spread in every run of two sessions)."""
+    d = _pn_curves_file(fs)
+    return radio in d.get("own_curve_default", {}).get(cfg_dir, ())
+
+
+def _pn_fleet_curve(cfg_dir, fs=False):
     """The fleet's pointwise median phase-noise curve for this config. Fingerprint-only
-    uses it for every radio: below ~20 kHz the radios' in-burst phase is alike, and
-    networks trained with per-radio curves and with this one score the same on real
-    captures (2026-10-09), so the per-radio curve is not a usable fingerprint."""
-    curves = _pn_curve(None, cfg_dir)
+    uses it for every radio except those in 'own_curve_default': below ~20 kHz the radios'
+    in-burst phase is alike, and networks trained with per-radio curves and with this one
+    score the same on real captures (2026-10-09). At 89_2400 five radios have a faster
+    tail, and own curves for those five lift the networks (2026-11-17)."""
+    curves = _pn_curve(None, cfg_dir, fs)
     if not curves:
         return None
     f = [p[0] for p in sorted(curves[0])]
@@ -380,52 +527,64 @@ def shift_pn_curve(curve, db, lo=200.0, hi=3200.0):
                 / np.log10(hi / lo), 0.0, 1.0)
     return [[p[0], p[1] + db * wi] for p, wi in zip(curve, w)]
 
-# ── Receiver phase spur (opt-in, --rx-spur) ─────────────────────────────────
+# ── Receiver phase spur (default at 433 / 2400 MHz on the command line; --rx-spur, --no-rx-spur) ──
 # The BB60's phase modulation every 1168 samples (4280.82 Hz) plus its 2nd
 # harmonic, phase fixed to the capture start (rx_spur.py). The fits used
-# captures with it removed. --rx-spur adds it back, one fleet level and phase
-# per config, before the receive filter; it uses no random numbers.
-from rx_spur import add_rx_spur                                    # noqa: E402
-RX_SPUR_FILE = Path(_os_sh.environ.get(
-    "SG_RX_SPUR_FILE", str(DATA / "rx_spur.json")))
+# captures with it removed. The spur is added back, one fleet level and phase
+# per config, before the receive filter; it uses no random numbers. The command
+# line adds it by default at the configs in RX_SPUR_DEFAULT (2026-11-18); --rx-spur
+# adds it at any config, --no-rx-spur leaves it out. The Python keyword rx_spur of
+# profile_from_log keeps its default False, so scripts that compare against
+# despurred real captures are unchanged; the dataset builder passes True.
 RX_SPUR_FORMAT = 1
+RX_SPUR_DEFAULT = ("77_433", "89_433", "77_2400", "89_2400")
 
 
-# ── PA gain modulation at gain 89 (default; --no-pa-mod) ─────────────────────
+# ── gain-89 modulation (I/Q-path compression product, formerly PA modulation; default; --no-gain89-mod) ─────────────────────
 # At 89_433 / 89_915 the data portion's complex gain rotates at a fixed rate
 # seen at the burst rate (-2.15 / -2.38 Hz), about +-5 % / +-1.6 %:
 # g_j = 1 + amp exp(j(2 pi f j / f_burst + phase)). Transmit-side and
 # fleet-common: one entry per config, random phase per run.
-PA_MOD_FILE = Path(_os_sh.environ.get(
-    "SG_PA_MOD_FILE", str(DATA / "pa_gain_mod.json")))
 PA_MOD_FORMAT = 1
 # what the modulation acts on, '+'-joined: 'data' (the data portion's complex
 # gain step) and/or 'b' (the cubic, data portion only). Default both.
-_PA_MOD_MODE = set(_os_sh.environ.get("SG_PA_MOD_MODE", "data+b+taps").split("+"))
+_PA_MOD_MODE = set(os.environ.get("SG_PA_MOD_MODE", "data+b+taps").split("+"))
+# Configs where the gain-89 modulation is the I/Q-path compression product by default (from
+# 2026-11-17; pa_gain_mod.json 'iq_path_cubic'). Elsewhere the gain-step model stays.
+IQ_PATH_DEFAULT = ("89_433",)
+
+# --match-captures (match_captures=True): per config, the opt-ins that bring the twins' burst features closest
+# to real captures (README "Closest match to the real captures", measured 2026-11-17), as profile_from_log
+# keywords. 915 MHz has none measured. --per-radio-transient was tested at 89_2400 and left out.
+MATCH_CAPTURES = {
+    "89_433": ("pa_quintic", "leak_cal", "leak_phase"),
+    "89_2400": ("per_radio_pn", "pn_far", "leak_cal", "leak_phase"),
+    "77_433": ("pa_77", "leak_cal", "leak_phase"),
+    "77_2400": ("pa_77", "per_radio_pn", "pn_far", "leak_cal", "leak_phase"),
+}
+MATCH_FLAGS = {"pa_quintic": "--pa-quintic", "pa_77": "--pa-gain77", "per_radio_pn": "--per-radio-pn",
+               "pn_far": "--pn-far", "leak_cal": "--leak-tail-cal", "leak_phase": "--leak-phase"}
 
 
 # ── TX LO leakage and precise CFO, per run (default; --old-leakage) ──────────
 # Re-measured leakage level and frequency (remeasure_lo_leakage.py): the tone
 # sits at the CFO plus a fleet constant per band (offset_hz). The same file
 # holds the precise per-run CFO, which replaces the log's x^4 values.
-LEAK_FILE = Path(_os_sh.environ.get("SG_LEAK_FILE", str(DATA / "lo_leakage.json")))
 LEAK_FORMAT = 1
 
 
 def _leak_table(radio, token, cfg_dir):
     """{'runs': {run: {'cfo_hz', 'leak_dbc'}}, 'offset_hz'} for one session, or None."""
-    d = _load_versioned(LEAK_FILE, LEAK_FORMAT)
-    runs = None if d is None else d["sessions"].get(f"{radio}/{token}/{cfg_dir}")
+    d = _load_versioned(_setting("LEAK_FILE"), LEAK_FORMAT)
+    runs = d["sessions"].get(f"{radio}/{token}/{cfg_dir}")
     if not runs or sum(x["leak_dbc"] is not None for x in runs.values()) < 10:
         return None
     return {"runs": runs, "offset_hz": float(d["offset_hz"][cfg_dir.split("_")[1]])}
 
 
 def _pa_mod_params(cfg_dir):
-    """{'freq_hz', 'amp', 'b_amp'} for this config, or None."""
-    d = _load_versioned(PA_MOD_FILE, PA_MOD_FORMAT)
-    if d is None:
-        return None
+    """{'freq_hz', 'amp', 'b_amp'} for this config, or None if the file has none for it."""
+    d = _load_versioned(_setting("PA_MOD_FILE"), PA_MOD_FORMAT)
     c = d["configs"].get(cfg_dir)
     if c is None:
         return None
@@ -460,7 +619,7 @@ def _pa_mod_params(cfg_dir):
 
 def _rx_spur_params(cfg_dir):
     """{'amps_rad': [...], 'phases_rad': [...]} for this config, or None."""
-    d = _load_versioned(RX_SPUR_FILE, RX_SPUR_FORMAT,
+    d = _load_versioned(_setting("RX_SPUR_FILE"), RX_SPUR_FORMAT, optional=True,     # --rx-spur only
                         why="Refusing to inject a spur written for a different contract.")
     if d is None:
         return None
@@ -479,13 +638,13 @@ def _measured_shape(radio, cfg_dir):
     Scope comes from the file's `applies_to` block. Anything unrecognised
     raises rather than returning None, so the only silent None is a genuinely
     out-of-scope pair."""
-    if not SHAPE_FILE.exists():
+    if not _setting("SHAPE_FILE").exists():
         return None
-    d = json.loads(SHAPE_FILE.read_text())
+    d = json.loads(_setting("SHAPE_FILE").read_text())
     _v = d.get("format_version")
     if _v != SHAPE_FORMAT:
         raise SystemExit(
-            f"{SHAPE_FILE.name}: format_version is {_v!r}, this loader was "
+            f"{_setting('SHAPE_FILE').name}: format_version is {_v!r}, this loader was "
             f"written for {SHAPE_FORMAT}. Refusing to load. A WELL-FORMED file "
             "in a changed format is the case that bit us -- the malformed check "
             "below would not catch it. Re-read the file, re-verify the routing "
@@ -493,7 +652,7 @@ def _measured_shape(radio, cfg_dir):
     ap = d.get("applies_to")
     if not isinstance(ap, dict) or "radio" not in ap or "config" not in ap:
         raise SystemExit(
-            f"{SHAPE_FILE.name}: missing or malformed 'applies_to' block. "
+            f"{_setting('SHAPE_FILE').name}: missing or malformed 'applies_to' block. "
             "Refusing to guess the scope -- an unrecognised format here would "
             "fall back to the fitted cubic SILENTLY and emit wrong output that "
             "still looks reasonable.")
@@ -503,19 +662,18 @@ def _measured_shape(radio, cfg_dir):
         _ar = [_ar]
     elif not (isinstance(_ar, list) and all(isinstance(x, str) for x in _ar)):
         raise SystemExit(
-            f"{SHAPE_FILE.name}: applies_to.radio must be a string or a list "
+            f"{_setting('SHAPE_FILE').name}: applies_to.radio must be a string or a list "
             f"of strings, got {type(_ar).__name__}.")
     if radio not in _ar or cfg_dir != ap["config"]:
         return None                      # deliberately out of scope
     A = d.get("amplitude_deg_per_radio", {}).get(radio)
     if A is None:
         raise SystemExit(
-            f"{SHAPE_FILE.name}: applies_to names {radio}/{cfg_dir} but "
+            f"{_setting('SHAPE_FILE').name}: applies_to names {radio}/{cfg_dir} but "
             "amplitude_deg_per_radio has no entry for that radio.")
     t = np.asarray(d["t"], dtype=float)
     return t, float(A) * np.asarray(d["shape_unit_rms"], dtype=float)
 
-SG_SUBSET = _sg_subset()
 
 # Minimum residual improvement (linear / cubic) for the PA cubic to be used;
 # below it b is fit noise and set to zero.
@@ -673,6 +831,18 @@ def fit_mixture_bic(x, dbic=-10.0, iters=400):
 # ════════════════════════════════════════════════════════════════════════════
 # profile
 # ════════════════════════════════════════════════════════════════════════════
+def iq_path_pair(config, radio=None):
+    """--iq-path-cubic counter-rotating pair {s5, s5_env, pair}: the radio's own from
+    pa_gain_mod.json 'pair_per_radio' where measured, else the fleet pair (radio=None for
+    radios that do not exist, e.g. --population)."""
+    q = _load_versioned(_setting("PA_MOD_FILE"), PA_MOD_FORMAT)["configs"][config.lstrip("g")].get("iq_path_cubic") or {}
+    v = (q.get("pair_per_radio") or {}).get(radio)
+    if v is not None:
+        return dict(s5=[float(v[0]), float(v[1])], s5_env=[float(v[2]), float(v[3])], pair="radio")
+    return dict(s5=[float(x) for x in q.get("s5", (0.0, 0.0))],
+                s5_env=[float(x) for x in q.get("s5_env", (0.0, 0.0))], pair="fleet")
+
+
 def profile_from_log(radio, config="77_433", radial_filler=False,
                      pa_gain_min=PA_GAIN_MIN,
                      pn_level_mode="auto", continuous_pn=True, rx_spur=False,
@@ -681,10 +851,14 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
                      pa_gate_2400=False, snr_drop_db=None, full_transient=False,
                      raw_taps=False, bb60_passband=False, random_pa_mod_phase=False,
                      old_pa_mod_swing=False, old_pa_mod_depth=False, per_radio_transient=False,
-                     per_radio_pn=False, no_pa_mod_2400=False, pa_mod_full=False,
+                     per_radio_pn=None, no_pa_mod_2400=False, pa_mod_full=False,
                      fleet_pa_mod_size=False, pa_quintic=False, pa_mod_shaped=False,
                      pn_far=False, leak_cal=False, pa_77=False, rx_tail_fir=False,
-                     leak_phase=False):
+                     leak_phase=False, channel=None, channel_per_burst=False,
+                     channel_fade=False, iq_path_cubic=None, zero_gap=False, match_captures=False,
+                     pn_sample_rate=False, pn_nyquist_half=False, static_swing=False,
+                     per_radio_iq_phase=False, iq_before_pa=False, iq_at_modulator=False,
+                     leak_before_pa=False):
     """Device profile + variation spec for one radio/config.
 
     Run-level values come from the characterisation log, waveform-level fits
@@ -694,13 +868,28 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     models; see the CLI help."""
     cfg_dir = config.lstrip("g")
     cfg_key = f"g{cfg_dir}"
-    log = json.loads(LOG.read_text())
+    if match_captures:              # this config's closest-match opt-ins, on top of any given explicitly
+        _mc = MATCH_CAPTURES.get(cfg_dir, ())
+        assert set(_mc) <= set(MATCH_FLAGS), _mc
+        pa_quintic = pa_quintic or "pa_quintic" in _mc
+        pa_77 = pa_77 or "pa_77" in _mc
+        # under --pn-sample-rate the curve itself reaches past 500 kHz, so the list drops --pn-far
+        _mc = tuple(k for k in _mc if not (pn_sample_rate and k == "pn_far"))
+        pn_far = pn_far or "pn_far" in _mc
+        leak_cal = leak_cal or "leak_cal" in _mc
+        leak_phase = leak_phase or "leak_phase" in _mc
+        if "per_radio_pn" in _mc and per_radio_pn is None:
+            per_radio_pn = True
+        print(f"  --match-captures at {cfg_dir}: "
+              + (" ".join(MATCH_FLAGS[k] for k in _mc) if _mc else "none measured for this config"))
+    log = json.loads(_setting("LOG").read_text())
+    _subset = _setting("SG_SUBSET")
     rows = [v for k, v in log.items()
             if len(k.split("/")) == 3 and k.split("/")[1] == cfg_key
             and re.match(rf"TX{radio}_RX", k.split("/")[0])
-            and (SG_SUBSET is None or k.split("/")[2] in SG_SUBSET)]
+            and (_subset is None or k.split("/")[2] in _subset)]
     if not rows:
-        raise SystemExit(f"no runs for {radio} / {cfg_key} in {LOG.name}")
+        raise SystemExit(f"no runs for {radio} / {cfg_key} in {_setting('LOG').name}")
     # ── one session, never a pool ───────────────────────────────────────────
     # Pooling a radio's sessions reads the between-session difference as
     # run-to-run spread (e.g. 38 vs 24 dB SNR on 30BF795/89_2400), and the
@@ -710,8 +899,7 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
              if len(k.split("/")) == 3 and k.split("/")[1] == cfg_key
              and re.match(rf"TX{radio}_RX", k.split("/")[0])}
     if len(_sess) > 1:
-        import os as _os
-        _want = _os.environ.get("SG_SESSION")
+        _want = os.environ.get("SG_SESSION")
         if not _want:
             _d = sorted((BASE / "New_captures").rglob(f"4QAM_{radio}_sweep_*"))
             _d = [x for x in _d if x.is_dir() and not x.name.endswith("_syn")]
@@ -725,7 +913,7 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
                 f"session token you want (e.g. SG_SESSION=104619).")
         rows = [v for k, v in log.items()
                 if k.split("/")[0] == _hit[0] and k.split("/")[1] == cfg_key
-                and (SG_SUBSET is None or k.split("/")[2] in SG_SUBSET)]
+                and (_subset is None or k.split("/")[2] in _subset)]
         print(f"  session: {_hit[0]}  ({len(rows)} runs; "
               f"{len(_sess)} sessions exist, NOT pooled)")
     fc = rows[0]["fc_hz"]
@@ -746,7 +934,7 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
             print(f"  CFO: precise values cover only {sum(v.get('run') in _by_run for v in _cfo_rows)}"
                   f"/{len(_cfo_rows)} runs -- keeping the log's x^4 CFO for all of them")
     elif not old_leakage:
-        print(f"  LEAKAGE: no entry for {radio}/{_skey}/{cfg_dir} in {LEAK_FILE.name} -- "
+        print(f"  LEAKAGE: no entry for {radio}/{_skey}/{cfg_dir} in {_setting('LEAK_FILE').name} -- "
               "using the log's leakage and x^4 CFO")
     clk_ppm = col("clock_mismatch_ppm")
 
@@ -756,8 +944,15 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
         lk = np.array([x["leak_dbc"] for x in _leak["runs"].values()
                        if x["leak_dbc"] is not None], float)
     else:
-        # the log's levels: drop the long low tail of failed estimates
-        lk = col("lo_leakage_dbc")
+        # the log's levels: drop the long low tail of failed estimates. --old-leakage reads the
+        # values read +-5 Hz around the x^4 CFO (lo_leakage_dbc_win5, as shipped before
+        # 2026-11-12), so earlier output reproduces; the no-entry fallback reads the current ones
+        _lkey = ("lo_leakage_dbc_win5" if old_leakage and any(v.get("lo_leakage_dbc_win5") is not None
+                                                               for v in rows) else "lo_leakage_dbc")
+        if old_leakage and _lkey == "lo_leakage_dbc":
+            print("  LEAKAGE: --old-leakage but the log has no lo_leakage_dbc_win5 -- using the "
+                  "current lo_leakage_dbc, so earlier output is NOT reproduced")
+        lk = col(_lkey)
         q1, q3 = np.percentile(lk, [25, 75])
         lk = lk[lk > q1 - 3.0 * max(q3 - q1, 0.5)]
 
@@ -765,7 +960,10 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     phi = float(np.clip(np.corrcoef(x[:-1], x[1:])[0, 1], 0.0, 0.98)) \
         if x.size > 2 and x.std() > 0 else 0.0
 
-    tp = json.loads(TAPS.read_text()).get(f"{radio}/{cfg_dir}", {})
+    # the taps file, parsed once per profile (fresh each call, so a caller that edits
+    # a profile cannot reach the next radio's)
+    _taps_all = json.loads(_setting("TAPS").read_text())
+    tp = _taps_all.get(f"{radio}/{cfg_dir}", {})
     # Settling route, resolved once in precedence order. Taps and settling must
     # come from the same fit, so each route checks its pairing and raises if
     # it is missing:
@@ -822,7 +1020,7 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     # holds the cubic that makes the burst-feature fit read as on the radio's real July runs
     # (real mean less what the twins read with b = 0). Off: gated to 0, as before.
     if pa_77 and _pak == "cubic" and cfg_dir.startswith("77_"):
-        _w = _opt_in_json("pa_77.json", "--pa-77")["b"].get(f"{radio}/{cfg_dir}")
+        _w = _opt_in_json("pa_77.json", "--pa-gain77")["b"].get(f"{radio}/{cfg_dir}")
         if _w is None:
             print(f"  PA: no gain-77 cubic for {radio}/{cfg_dir} in pa_77.json -- b = 0")
         else:
@@ -843,8 +1041,8 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     _pn_mask = [list(m) for m in tp["pn_mask"]] if tp.get("pn_mask") else None
     _pn_shared = False
     if _pn_mask is not None and pn_level_mode != "per_radio":
-        _all = json.loads(TAPS.read_text())
-        _lv = [v["pn_level_db_10k"] for k, v in _all.items()
+        _all = _taps_all
+        _lv =[v["pn_level_db_10k"] for k, v in _all.items()
                if k.endswith(f"/{cfg_dir}") and v.get("pn_level_db_10k") is not None]
         _sd = [v["pn_level_sd_db"] for k, v in _all.items()
                if k.endswith(f"/{cfg_dir}") and v.get("pn_level_sd_db")]
@@ -859,30 +1057,45 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
         raise SystemExit(f"no ISI taps for {radio}/{cfg_dir} — run "
                          f"fit_pa.py then fit_isi_taps.py first")
 
-    _curve = _pn_curve(radio, cfg_dir)
+    if pn_sample_rate and not continuous_pn:
+        raise SystemExit("--pn-sample-rate draws the continuous process; --per-burst-pn keeps the older "
+                         "per-burst mask at the symbol rate")
+    if pn_sample_rate and pn_far:
+        raise SystemExit("--pn-far adds a flat level above 500 kHz, which the --pn-sample-rate curves "
+                         "already cover; use one of the two")
+    _curve = _pn_curve(radio, cfg_dir, pn_sample_rate)
+    if pn_sample_rate and _curve is not None and max(f for f, _ in _curve) < FS / 2:
+        raise SystemExit(f"{_setting('PN_CURVES_FS_FILE').name}: the curve for {radio}/{cfg_dir} stops at "
+                         f"{max(f for f, _ in _curve):g} Hz; --pn-sample-rate needs knots to {FS / 2:g} Hz")
     if continuous_pn and _curve is None:
         # refuse rather than silently fall back to another model
         raise SystemExit(f"no phase-noise curve for {radio}/{cfg_dir} in "
-                         f"{PN_CURVES_FILE.name} (fit_pn_curve.py); "
-                         "--per-burst-pn uses the older per-burst mask")
+                         f"{_setting('PN_CURVES_FS_FILE' if pn_sample_rate else 'PN_CURVES_FILE').name} "
+                         "(fit_pn_curve.py); "
+                         + ("without --pn-sample-rate the curves in pn_curves.json are used" if pn_sample_rate
+                            else "--per-burst-pn uses the older per-burst mask"))
     if _curve is not None and _pn_shared:
         # same rule for the curve: in-burst part at the fleet mean
         _curve = shift_pn_curve(_curve, float(np.mean(
-            [_curve_at(c, 1e4) for c in _pn_curve(None, cfg_dir)]))
+            [_curve_at(c, 1e4) for c in _pn_curve(None, cfg_dir, pn_sample_rate)]))
             - _curve_at(_curve, 1e4))
+    # Own curve or the fleet's: per_radio_pn True (--per-radio-pn) every radio its own; None (default)
+    # only the radios in pn_curves.json 'own_curve_default'; False (--fleet-pn) none, as before 2026-11-17
+    _own_pn = (_pn_own_default(radio, cfg_dir, pn_sample_rate) if per_radio_pn is None
+               else bool(per_radio_pn))
     _curve_fitted = None
-    if _curve is not None and fingerprint_only and not per_radio_pn:
-        _curve_fitted, _curve = _curve, _pn_fleet_curve(cfg_dir)
+    if _curve is not None and fingerprint_only and not _own_pn:
+        _curve_fitted, _curve = _curve, _pn_fleet_curve(cfg_dir, pn_sample_rate)
     # Phase noise above the symbol-rate Nyquist (--pn-far): the curve stops at 500 kHz and is drawn
     # at the symbol rate, so nothing sits further out. pn_far.json holds a flat level per radio for
     # 0.5-1.5 MHz, sized from the real burst-to-burst phase residual at 0.75-1.6 MHz; the fleet
-    # median unless the curve is per radio too (--per-radio-pn)
+    # median unless the curve is the radio's own too
     _pn_far_db = None
     if pn_far:
         _far = _opt_in_json("pn_far.json", "--pn-far").get("levels_db", {})
         _lvls = [v for k, v in _far.items() if k.endswith(f"/{cfg_dir}") and v is not None]
         if _lvls:
-            _pn_far_db = (_far.get(f"{radio}/{cfg_dir}") if (per_radio_pn or not fingerprint_only)
+            _pn_far_db = (_far.get(f"{radio}/{cfg_dir}") if (_own_pn or not fingerprint_only)
                           else float(np.median(_lvls)))
         else:
             print(f"  PN FAR: no levels for {cfg_dir} in pn_far.json -- none added")
@@ -903,8 +1116,11 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
             _pa_mod["b_swing"] = [v * _k for v in _pa_mod["b_swing"]]
             _pa_mod["tap_swing"] = [[v * _k for v in c] for c in _pa_mod["tap_swing"]]
     if rx_spur and _rx_spur is None:
-        raise SystemExit(f"--rx-spur requested but {RX_SPUR_FILE.name} has no "
-                         f"entry for {cfg_dir}")
+        raise SystemExit(f"receiver spur requested (--rx-spur, or the command-line default at 433 / 2400 MHz) "
+                         f"but {_setting('RX_SPUR_FILE').name} "
+                         + ("has no entry for " + cfg_dir if _setting("RX_SPUR_FILE").exists()
+                            else f"is missing (looked in {_setting('RX_SPUR_FILE').parent})")
+                         + "; --no-rx-spur leaves the spur out")
 
     prof = {
         "radio": radio, "config": cfg_dir, "fc_hz": fc, "n_real_runs": len(rows),
@@ -962,8 +1178,11 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
         "pn_curve": _curve,
         "pn_curve_fitted": _curve_fitted,      # the radio's own curve, when the fleet curve is in use
         "pn_continuous": bool(continuous_pn),
+        # --pn-sample-rate: the run's process drawn at the sample rate from pn_curves_fs.json
+        # (the key is written only when on, so profile.json without the option stays as before)
+        **({"pn_sample_rate": True} if pn_sample_rate else {}),
         "pn_far_db": _pn_far_db,
-        "leak_tail_cal": (_opt_in_json("leak_tail_cal.json", "--leak-cal").get("configs", {}).get(cfg_dir)
+        "leak_tail_cal": (_opt_in_json("leak_tail_cal.json", "--leak-tail-cal").get("configs", {}).get(cfg_dir)
                           if leak_cal else None),
         # receiver spur: loaded so --dry-run shows it, applied only if enabled
         "rx_spur": _rx_spur,
@@ -988,6 +1207,40 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
         # centre for the case where the clock is not derived from ref_ppm
         "clock_mismatch_ppm": float(clk_ppm.mean()),
     }
+
+    # The modulation as one I/Q-path compression product, in place of all the pa_mod pieces
+    # above. iq_path_cubic None (default): on at IQ_PATH_DEFAULT, unless pa_mod_full /
+    # pa_mod_shaped ask for the earlier model; False (--gain-step-mod): the gain-step model;
+    # True: on wherever pa_gain_mod.json has it. Keys absent when off.
+    _iq_on = (cfg_dir in IQ_PATH_DEFAULT and not pa_mod_full) if iq_path_cubic is None else _as_bool(iq_path_cubic)
+    if iq_path_cubic is None and pa_mod_full and cfg_dir in IQ_PATH_DEFAULT and prof["pa_mod_enabled"]:
+        print(f"  --pa-mod-full / --pa-mod-shaped: the earlier gain-step model at {cfg_dir}, "
+              f"in place of the I/Q-path default")
+    _q = (_load_versioned(_setting("PA_MOD_FILE"), PA_MOD_FORMAT)["configs"][cfg_dir].get("iq_path_cubic")
+          if _iq_on and prof["pa_mod_enabled"] else None)
+    if _q is None and _iq_on and prof["pa_mod_enabled"] and iq_path_cubic is None:
+        raise SystemExit(f"{_setting('PA_MOD_FILE')} has no 'iq_path_cubic' block for {cfg_dir}, which the "
+                         f"default model at {cfg_dir} needs (from 2026-11-17). Use the generator's own data "
+                         f"folder, copy the block into this one, or pass --gain-step-mod (iq_path_cubic=False) "
+                         f"for the earlier model.")
+    if _q is not None:
+        prof["iq_path_cubic"] = {k: (float(v) if k == "k3_per_amp" else [float(v[0]), float(v[1])])
+                                 for k, v in _q.items() if k in ("k3_per_amp", "c3", "c3_env", "s5", "s5_env")}
+        prof["iq_path_cubic"].update(iq_path_pair(cfg_dir, radio))   # the radio's own pair where measured
+        for _k in ("pa_mod_broadband", "pa_mod_shaped", "pa_mod_inband", "pa_mod_swing"):
+            prof[_k] = False
+    elif _iq_on and iq_path_cubic is not None:       # asked for by name, quiet under the default
+        print(f"  --iq-path-cubic: not measured for {cfg_dir} (or --no-gain89-mod) -- existing model kept")
+    # --static-swing: the burst's static distortion swings in band with the I/Q-path phasor
+    # (data/static_swing.json). Key absent when off.
+    if static_swing:
+        if "iq_path_cubic" not in prof:
+            raise SystemExit("--static-swing needs the I/Q-path block of the gain-89 modulation (the default at "
+                             "89_433); --gain-step-mod, --pa-mod-full, --pa-mod-shaped and --no-gain89-mod turn it off")
+        _sw = _opt_in_json("static_swing.json", "--static-swing")["configs"].get(cfg_dir)
+        if _sw is None:
+            raise SystemExit(f"--static-swing: data/static_swing.json has no entry for {cfg_dir}")
+        prof["static_swing"] = {k: [float(_sw[k][0]), float(_sw[k][1])] for k in ("co", "ctr", "co2", "ctr2")}
 
     # Burst transient as fleet shape x level (cubic route only, _transient_shape);
     # the radio's own coefficients are kept as settling_fitted.
@@ -1027,19 +1280,23 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     # twice (_flat_passband). --bb60-passband = the measured filter regardless.
     # A ripple file with "_fit_rx": "tail" was fitted with RX_FIR_TAIL as the
     # receive filter, so the signal goes through RX_FIR_TAIL.
-    _rd = _load_versioned(RIPPLE_FILE, RIPPLE_FORMAT, key="_format_version") or {}
+    _rd = _load_versioned(_setting("RIPPLE_FILE"), RIPPLE_FORMAT, key="_format_version")
     if bb60_passband or _rd.get("_bb60_equalised"):
         prof["rx_fir"] = "measured"
     elif _rd.get("_fit_rx") == "tail":
-        if RX_FIR_TAIL is None:
+        if _setting("RX_FIR_TAIL") is None:
             raise SystemExit("the ripple file was fitted with the null-tail receive filter, "
                              "and data/bb60_rx_fir_tail_5msps.npy is missing")
         prof["rx_fir"] = "tail"
     else:
         prof["rx_fir"] = "flat-passband"
-    if rx_tail_fir and RX_FIR_TAIL is None:
+    if rx_tail_fir and _setting("RX_FIR_TAIL") is None:
         raise SystemExit("--rx-tail-fir: data/bb60_rx_fir_tail_5msps.npy is missing")
     prof["rx_noise_fir"] = "tail" if rx_tail_fir else None
+    if zero_gap:                     # --zero-gap: gaps between bursts at exact zeros (before 2026-11-16)
+        prof["gap_zero"] = True
+    if pn_nyquist_half:              # --pn-nyquist-half: last bin of even-length PN draws at half power (before 2026-11-21)
+        prof["pn_nyquist_half"] = True
     if leak_cal and prof["leak_tail_cal"] is None:
         print(f"  LEAK CAL: no entry for {cfg_dir} in leak_tail_cal.json -- the table's level")
 
@@ -1079,13 +1336,57 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
         else:
             prof["leak_phase_rad"] = float(_lp[0])
             var["leak_phase_rad"] = {"kind": "gauss_u", "sd": float(_lp[1]), "wrap": True}
+    # --channel: a propagation channel between the transmitter and the receiver (off = no key, so the
+    # profile and the output are exactly as before)
+    channel_per_burst, channel_fade = _as_bool(channel_per_burst), _as_bool(channel_fade)
+    if (channel_per_burst or channel_fade) and not channel:
+        raise ValueError("channel_per_burst / channel_fade need channel")
+    if channel:
+        _cb = _channel_bank(str(channel))                 # fail now, not at the first run
+        prof["channel"] = {"bank": str(channel), "path": _cb["path"],
+                           "per_burst": channel_per_burst, "fade": channel_fade}
     if fingerprint_only:
         _src = ("pa_clean" if pa_clean else "ripple_fit" if _rip is not None
                 else "hammerstein" if _hamm else None)
         _fleet_nuisance(prof, var, log, cfg_dir, _src,
                         FP_SNR_DROP_DB if snr_drop_db is None else snr_drop_db,
-                        per_radio_transient)
+                        per_radio_transient, taps_all=_taps_all)
+    if sum(map(bool, (per_radio_iq_phase, iq_at_modulator, iq_before_pa))) > 1:
+        raise SystemExit("--per-radio-iq-phase, --iq-at-modulator and --iq-before-pa each place the IQ block; "
+                         "use one")
+    if per_radio_iq_phase:
+        _per_radio_iq_phase(prof, var, radio, cfg_dir)
+    # IQ / leak placement relative to the PA (opt-in; keys absent when off)
+    if iq_at_modulator:
+        prof["iq_at_modulator"] = True
+    if iq_before_pa:
+        prof["iq_before_pa"] = True
+    if leak_before_pa:
+        if prof["pa_kind"] != "cubic":
+            raise SystemExit(f"--leak-before-pa needs the cubic PA; {radio}/{cfg_dir} uses {prof['pa_kind']!r}")
+        prof["leak_before_pa"] = True
     return prof, var
+
+
+def _per_radio_iq_phase(prof: dict, var: dict, radio: str, cfg_dir: str) -> None:
+    """--per-radio-iq-phase: the radio's measured IQ phase (deg, data/iq_phase.json: its July mean m and the
+    config's run spread e beyond the estimator floor) in place of the run's iq_phase_deg draw, and the IQ block moved
+    to the modulator, before the burst transient, phase noise, PA and ISI (profile key iq_at_modulator). The new draw
+    takes the same one word of the run's stream as the one it replaces (quantile -> gauss_u, gauss -> gauss), so no
+    other draw moves. Amplitude keeps its draw."""
+    _d = _opt_in_json("iq_phase.json", "--per-radio-iq-phase")
+    _c = _d.get("configs", {}).get(cfg_dir)
+    if _c is None or radio not in _c["radios"]:
+        raise SystemExit(f"--per-radio-iq-phase: no entry for {radio}/{cfg_dir} in data/iq_phase.json "
+                         f"(configs {sorted(_d.get('configs', {}))})")
+    same = {"quantile": "gauss_u", "uniform": "gauss_u", "gauss_u": "gauss_u", "gauss": "gauss"}
+    kind = var["iq_phase_deg"].get("kind", "fixed")
+    if kind not in same:
+        raise ValueError(f"--per-radio-iq-phase: cannot replace an iq_phase_deg draw of kind {kind!r}")
+    m = float(_c["radios"][radio]["mean_deg"])
+    var["iq_phase_deg"] = {"kind": same[kind], "mu": m, "sd": float(_c["excess_run_sd_deg"])}
+    prof["iq_phase_deg"] = m
+    prof["iq_at_modulator"] = True
 
 
 @_ft.lru_cache(maxsize=4)
@@ -1099,9 +1400,7 @@ def _cfo_drift_ppm_cached(log_path, leak_path):
             # radio from the session key, as profile_from_log selects rows
             # (some sessions' tx_serial field names the wrong radio)
             fc[f"{_r.group(1)}/{p[0].rsplit('_', 1)[-1]}/{p[1].lstrip('g')}"] = v["fc_hz"]
-    d = _load_versioned(LEAK_FILE, LEAK_FORMAT)
-    if d is None:
-        return None
+    d = _load_versioned(_setting("LEAK_FILE"), LEAK_FORMAT)
     by = {}
     for k, runs in d["sessions"].items():
         cf = [x["cfo_hz"] for x in runs.values() if x.get("cfo_hz") is not None]
@@ -1115,10 +1414,11 @@ def _cfo_drift_ppm(log):
     """The reference's drift over hours (ppm): the spread of a radio's
     config-mean CFO within one session (the six configs are captured in turn),
     at the fleet's FP_CFO_DRIFT_PCT percentile. From the data folder in use."""
-    return _cfo_drift_ppm_cached(str(LOG), str(LEAK_FILE))
+    return _cfo_drift_ppm_cached(str(_setting("LOG")), str(_setting("LEAK_FILE")))
 
 
-def _fleet_nuisance(prof, var, log, cfg_dir, taps_src, snr_drop_db, per_radio_transient=False):
+def _fleet_nuisance(prof, var, log, cfg_dir, taps_src, snr_drop_db, per_radio_transient=False,
+                    taps_all=None):
     """Fingerprint-only variation (default; --per-radio-nuisance turns it off).
 
     Device-fixed impairments stay per radio: CFO / clock, TX LO leakage, PA
@@ -1161,7 +1461,7 @@ def _fleet_nuisance(prof, var, log, cfg_dir, taps_src, snr_drop_db, per_radio_tr
         return
     lags = prof["isi_taps"]["lags"]
     pool, names = [], []
-    for k, tp in sorted(json.loads(TAPS.read_text()).items()):
+    for k, tp in sorted((taps_all if taps_all is not None else json.loads(_setting("TAPS").read_text())).items()):
         if not k.endswith(f"/{cfg_dir}"):
             continue
         b = tp.get(taps_src) if taps_src else tp
@@ -1179,7 +1479,7 @@ def _fleet_nuisance(prof, var, log, cfg_dir, taps_src, snr_drop_db, per_radio_tr
 def _pn_amplitude(mask, n, fs):
     """The loop-invariant half of add_phase_noise: the shaped amplitude
     spectrum, computed once per run. Together with _pn_draw it reproduces
-    add_phase_noise exactly for the same seed."""
+    add_phase_noise exactly for the same seed and the same nyquist_half."""
     m = sorted(mask, key=lambda x: x[0])
     mf = np.array([x[0] for x in m], float)
     ml = np.array([x[1] for x in m], float)
@@ -1193,23 +1493,58 @@ def _pn_amplitude(mask, n, fs):
     return amp
 
 
-def _pn_draw(amp, n, rng):
-    """The per-burst half: one white draw, shaped, back to the time domain."""
+def _pn_draw(amp, n, rng, nyquist_half=False):
+    """The per-burst half: one white draw, shaped, back to the time domain. For even n the
+    last bin is real at full power; nyquist_half (--pn-nyquist-half) gives it half, as before
+    2026-11-21 (docs/derivations/pn_nyquist_bin.md)."""
     noise = (rng.standard_normal(len(amp))
              + 1j * rng.standard_normal(len(amp))) / np.sqrt(2.0)
     noise[0] = 0.0
     if n % 2 == 0:
-        noise[-1] = noise[-1].real
+        noise[-1] = noise[-1].real if nyquist_half else noise[-1].real * np.sqrt(2.0)
     return np.fft.irfft(amp * noise, n=n)
 
 
-def _child_rng(rng):
-    """An independent, deterministic Generator derived from rng's current state
-    without advancing it, so an optional feature cannot shift the run's other
-    draws."""
-    import hashlib
+def _hash_child(rng):
+    """A deterministic Generator from rng's current state, without advancing rng."""
     h = hashlib.sha256(repr(rng.bit_generator.state).encode()).digest()
     return np.random.default_rng(int.from_bytes(h[:16], "little"))
+
+
+# One substream per block, named by its tag. A substream leaves the run's generator where
+# it is, so switching a block on or off cannot move the run's other draws, and the tag
+# keeps two blocks off the same stream. A new block takes a new tag with a new integer;
+# the existing tags reproduce the streams built before tags existed, bit for bit. Most
+# streams are seeded [x, *salt, tag]; pn_run (0) and pa_mod_phase (4) are the two older
+# constructions whose integer never enters a seed.
+_RNG_TAGS = {"pn_run": 0, "pa_mod_bb": 1, "pn_far": 2, "channel": 3, "pa_mod_phase": 4,
+             "gap_noise": 5}
+assert len(set(_RNG_TAGS.values())) == len(_RNG_TAGS)
+
+
+def _child_rng(rng, tag, *salt):
+    """The substream of block `tag` (a key of _RNG_TAGS) from the run's generator rng;
+    `salt` (integers) separates further, e.g. by radio and config."""
+    if tag not in _RNG_TAGS:
+        raise ValueError(f"_child_rng: unknown tag {tag!r}; add it to _RNG_TAGS with a new integer")
+    c = _hash_child(rng)
+    if tag == "pn_run":                     # the child itself
+        return c
+    x = int(c.integers(2**63))
+    if tag == "pa_mod_phase":               # a child of a child
+        return _hash_child(np.random.default_rng(x))
+    if tag == "channel":                    # seeded through radio and config, then tagged
+        return np.random.default_rng([_child_seed(rng, tag, *salt), _RNG_TAGS[tag]])
+    return np.random.default_rng([x, *salt, _RNG_TAGS[tag]])
+
+
+def _child_seed(rng, tag, *salt):
+    """The integer seed under a substream, for a block that records it in the ground truth
+    (below 2^53, so a float holds it exactly). Only "channel" has one."""
+    if tag != "channel":
+        raise ValueError(f"_child_seed: only the channel records its seed, not {tag!r}")
+    x = int(_hash_child(rng).integers(2**63))
+    return int(np.random.default_rng([x, *salt]).integers(2**53))
 
 
 def _shift_lin(v, k):
@@ -1253,6 +1588,50 @@ def _pa(x, pa):
                                norm_slice=slice(DATA_START, DATA_END))
 
 
+def _pa_leak_terms(x, pa, ell):
+    """--leak-before-pa: what the cubic PA adds to a leak `ell` that enters with the burst `x`, beyond the leak itself.
+
+    D = s0 g [A(u + l) - A(u) - A(l)], A(w) = w + b|w|^2 w + b5|w|^4 w, u = x / s0 (s0 the data rms, as _pa),
+    g = 1 / rms_data(A(u)) (the burst's own rescale), l = ell / (s0 g). x, ell: (BURST_LEN,) complex, ell in the
+    PA output's units. D = 0 wherever x = 0; to first order D = (2b|u|^2 + 3b5|u|^4) ell + (b u^2 + 2b5|u|^2 u^2) conj(ell)."""
+    b = complex(pa.get("b_re", 0.0), pa.get("b_im", 0.0))
+    b5 = pa.get("b5", 0j)
+    if pa["kind"] != "cubic" or (b == 0 and b5 == 0):
+        return np.zeros(len(x), complex)
+    sl = slice(DATA_START, DATA_END)
+    s0 = np.sqrt(np.mean(np.abs(x[sl]) ** 2))
+
+    def _a(w):
+        a2 = np.abs(w) ** 2
+        return w + b * a2 * w + b5 * a2 ** 2 * w
+    u = x / s0
+    g = 1.0 / np.sqrt(np.mean(np.abs(_a(u)[sl]) ** 2))
+    lh = ell / (s0 * g)
+    return s0 * g * (_a(u + lh) - _a(u) - _a(lh))
+
+
+# --static-swing: the band the swing is kept in, the SRRC pulse's band edge (0.675 MHz)
+STATIC_SWING_BAND_HZ = (1 + BETA) * FS / SPS / 2
+
+
+def _static_swing(b: np.ndarray, s: np.ndarray, kap: complex, coef: dict) -> np.ndarray:
+    """--static-swing: the burst's static distortion, in band, times the modulation phasor.
+
+    b, s: (BURST_LEN,) complex. b is the burst after the PA, ISI, settling and ripple; s is the PA input
+    (times the measured settling where that route is used), so b - c s is what those blocks did, with
+    c = <s, b> / <s, s> over the data portion. kap: this burst's I/Q-path coefficient, -K r_j (complex).
+    coef: (re, im) pairs "co", "ctr" (per K) and "co2", "ctr2" (per K^2), as measured against the phasor.
+    Returns (BURST_LEN,) complex w = F[b - c s] (co kap + ctr conj(kap) + co2 kap^2 + ctr2 conj(kap)^2),
+    F keeping |f| <= STATIC_SWING_BAND_HZ (Hz), so the regrowth is left as it is.
+    """
+    sl = slice(DATA_START, DATA_END)
+    c = np.vdot(s[sl], b[sl]) / np.vdot(s[sl], s[sl])
+    keep = np.abs(np.fft.fftfreq(len(b), 1.0 / FS)) <= STATIC_SWING_BAND_HZ
+    d = np.fft.ifft(np.fft.fft(b - c * s) * keep)
+    a1, b1, a2, b2 = (complex(*coef[k]) for k in ("co", "ctr", "co2", "ctr2"))
+    return d * (a1 * kap + b1 * np.conj(kap) + a2 * kap ** 2 + b2 * np.conj(kap) ** 2)
+
+
 def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0):
     """One run: draw its parameters, then build the burst train.
 
@@ -1270,8 +1649,8 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
       once per run   one phase-noise process across all bursts [not with --per-burst-pn]
       per burst      phase noise (own draw, or the run's slice) -> PA -> ISI
                      -> [settling, measured route]
-                     -> [ripple FIR] -> IQ -> TX leakage -> CFO -> RX DC
-                     -> timing -> AWGN
+                     -> [ripple FIR] -> IQ -> TX leakage -> [channel, --channel]
+                     -> CFO -> RX DC -> timing -> AWGN
       once per run   BB60 receive filter -> additive floor
 
     Everything after the SRRC is at sample rate. PA before ISI: the PA is in
@@ -1329,13 +1708,18 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     # each symbol's true neighbours and also filters the preamble. The TX
     # reference stays clean.
     grid = np.concatenate([pre, data, np.zeros(N_TAIL, complex)])
-    tx = scipy.signal.upfirdn(SRRC, grid, up=SPS)[MF_DELAY:MF_DELAY + BURST_LEN]
-    tx = (tx / np.sqrt(np.mean(np.abs(tx[DATA_START:DATA_END]) ** 2))
-          ).astype(np.complex64)
-
-    # Pulse shaping once per run (identical for every burst). Phase noise is
-    # applied per burst to the waveform, as an oscillator does.
+    # Pulse shaping once per run (identical for every burst); the TX reference is
+    # this waveform at unit data power. Phase noise is applied per burst to the
+    # waveform, as an oscillator does.
     base = scipy.signal.upfirdn(SRRC, grid, up=SPS)[MF_DELAY:MF_DELAY + BURST_LEN]
+    tx = (base / np.sqrt(np.mean(np.abs(base[DATA_START:DATA_END]) ** 2))
+          ).astype(np.complex64)
+    _base0 = None       # the image-free burst, for the I/Q-path term, when the IQ block comes first
+    if prof.get("iq_at_modulator"):
+        # --per-radio-iq-phase / --iq-at-modulator: the I/Q modulator first, before the LO's phases (burst transient,
+        # phase noise), the PA and the linear response, so the image goes through all of them as the signal does
+        _base0 = base
+        base = add_iq_imbalance(base, IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
     # Burst transient, applied once per run: the measured phase-only shape
     # where one exists (applied after the ISI, per burst, as fit_hammerstein
     # removed it), else the cubic (folded into `base` before the PA, as fitted,
@@ -1355,13 +1739,20 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     _set_phase = (np.exp(1j * np.deg2rad(np.interp(
         _t, np.asarray(_shape["t"]), np.asarray(_shape["phi_deg"]))))
         if _shape else None)
+    _ph_t = None        # the cubic route's transient phase, for the I/Q-path term (below)
     if _set_phase is None and _set:
         _g = 1.0 + sum(c * _t ** (m + 1) for m, c in enumerate(_set))
         if prof.get("preamble_transient"):
             _g = _splice_preamble(_g, _t, prof["preamble_transient"])
         base = base * _g
+        _ph_t = np.angle(_g)
+        if _base0 is not None:
+            _base0 = _base0 * _g
     base = base / np.sqrt(np.mean(np.abs(base[DATA_START:DATA_END]) ** 2))
+    if _base0 is not None:      # its own normalisation, as the default burst's
+        _base0 = _base0 / np.sqrt(np.mean(np.abs(_base0[DATA_START:DATA_END]) ** 2))
     _n_sym = N_PRE + N_DATA + N_TAIL
+    _nyq = bool(prof.get("pn_nyquist_half"))   # --pn-nyquist-half, for every _pn_draw below
     _x_sym = np.arange(_n_sym) * SPS           # symbol instants in sample index
     _x_samp = np.arange(BURST_LEN)
     _pn_amp = (_pn_amplitude(pn_mask, _n_sym, FS / SPS)
@@ -1374,7 +1765,7 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     # or uniform without it (--random-pa-mod-phase, or no measurement)
     _pa_mod_phase = None
     if prof.get("pa_mod_enabled"):
-        _crng = _child_rng(np.random.default_rng(_child_rng(rng).integers(2**63)))
+        _crng = _child_rng(rng, "pa_mod_phase")
         if var.get("pa_mod_phase_rad"):
             _pa_mod_phase = draw(var["pa_mod_phase_rad"], prof["pa_mod_phase_rad"], _crng)[0]
         else:
@@ -1398,6 +1789,16 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
                 if _kk in _k:
                     _bb_lv[_key] = _k[_kk] * _absb
             p["pa_mod_amp"] = _mod_amp                 # into the ground truth
+    # --iq-path-cubic: I/Q-path compression product, K = k3_per_amp x the modulation strength;
+    # truth = kap = -K r at the run's first burst (complex, re unit data power)
+    _iqc = prof.get("iq_path_cubic") if _pa_mod_phase is not None else None
+    _ssw = prof.get("static_swing") if _iqc is not None else None    # --static-swing, with the I/Q-path term
+    if _iqc is not None:
+        _iqK = _iqc["k3_per_amp"] * _mod_amp
+        _iq0 = -_iqK * np.exp(1j * _pa_mod_phase)
+        p["iq_path_c3_re"], p["iq_path_c3_im"] = float(_iq0.real), float(_iq0.imag)
+        p["iq_path_s5_re"], p["iq_path_s5_im"] = _iqc["s5"]            # the counter-rotating pair used
+        p["iq_path_s5_env_re"], p["iq_path_s5_env_im"] = _iqc.get("s5_env", (0.0, 0.0))
     # In-band cubic swing (--pa-mod-full): the cubic swing's measured direction at its own depth,
     # band-limited by the SRRC pulse's spectrum, so it moves the symbols but not the regrowth
     _inband = None
@@ -1413,7 +1814,7 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     # each their own), at rms per_b x |b| (the radio's own cubic, as the gain step)
     _bb = None
     if _pa_mod_phase is not None and prof.get("pa_mod_shaped"):
-        _brng = np.random.default_rng([int(_child_rng(rng).integers(2**63)), 1])
+        _brng = _child_rng(rng, "pa_mod_bb")
         _s = prof["pa_mod"]["broadband_shape"]
         _fq = np.fft.fftfreq(BURST_LEN, 1.0 / FS)
         _lvs = ({k: _s["per_b"][k] * _absb for k in ("data", "pre")} if prof.get("pa_mod_per_b")
@@ -1428,7 +1829,7 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
                 _e = _e * np.sqrt(10 ** (np.interp(np.abs(tx), _s["env_abs"], _s["env_db"]) / 10.0))
             _bb[_seg] = _e[_seg] * (_lvs[_key] / np.sqrt(np.mean(np.abs(_e[_seg]) ** 2)))
     elif _pa_mod_phase is not None and prof.get("pa_mod_broadband"):
-        _brng = np.random.default_rng([int(_child_rng(rng).integers(2**63)), 1])
+        _brng = _child_rng(rng, "pa_mod_bb")
         _bb = (_brng.standard_normal(BURST_LEN) + 1j * _brng.standard_normal(BURST_LEN)) / np.sqrt(2)
         _lv = np.zeros(BURST_LEN)
         _lv[:DATA_START] = _bb_lv["pre_rms"]
@@ -1439,8 +1840,13 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         _slot = BURST_SPACING // SPS
         _n_run = (n_bursts - 1) * _slot + _n_sym
         _full = [(f, lv + p["pn_level_db"]) for f, lv in prof["pn_curve"]]
-        _pn_run = _pn_draw(_pn_amplitude(_full, _n_run, FS / SPS), _n_run,
-                           _child_rng(rng))
+        if prof.get("pn_sample_rate"):
+            # --pn-sample-rate: the whole run's process at the sample rate, no interpolation
+            _pn_run = _pn_draw(_pn_amplitude(_full, _n_run * SPS, FS), _n_run * SPS,
+                               _child_rng(rng, "pn_run"), _nyq)
+        else:
+            _pn_run = _pn_draw(_pn_amplitude(_full, _n_run, FS / SPS), _n_run,
+                               _child_rng(rng, "pn_run"), _nyq)
     # far-out phase noise (--pn-far), fresh per burst at the sample rate, from its own stream
     _far_amp, _far_rng = None, None
     if prof.get("pn_far_db") is not None:
@@ -1448,7 +1854,13 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         # flat 0.5-1.5 MHz: above 1.6 MHz the real phase residual already sits at the model's
         _far_amp = _pn_amplitude([(1.0, -300.0), (4.99e5, -300.0), (5.0e5, _fl), (1.5e6, _fl),
                                   (1.6e6, -300.0), (FS / 2, -300.0)], BURST_LEN, FS)
-        _far_rng = np.random.default_rng([int(_child_rng(rng).integers(2**63)), 2])
+        _far_rng = _child_rng(rng, "pn_far")
+    # The gap between bursts (BURST_SPACING - BURST_LEN samples, plus the clock drift): the
+    # transmitter loops a 6525-sample file whose last samples are zeros, so the gap is more
+    # null tail, i.e. the leak tone, the receiver DC and noise, as on real captures. Its noise
+    # comes from its own stream, so the run's other draws are unchanged. prof "gap_zero"
+    # (--zero-gap) leaves the gap at exact zeros, as before 2026-11-16.
+    _gap_rng = None if prof.get("gap_zero") else _child_rng(rng, "gap_noise")
     # White noise through the receive filter keeps sum(h^2) of its power; the
     # AWGN is scaled by it so the in-band SNR lands on target after filtering.
     _RX_RETAIN = 0.8734                      # sum(h^2) of RX_FIR
@@ -1460,48 +1872,104 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         _lc = prof["leak_tail_cal"]
         _leak_dbc = 10 * np.log10(10 ** ((_leak_dbc + _lc["gain_db"]) / 10.0) + 10 ** (_lc["add_dbc"] / 10.0))
         p["lo_leak_dbc_injected"] = float(_leak_dbc)
-    _rx_fir = RX_FIR
+    _rx_fir = _setting("RX_FIR")
     if prof.get("rx_fir") == "flat-passband":
-        _rx_fir = RX_FIR_FLAT
-        _RX_RETAIN = float(np.sum(RX_FIR_FLAT ** 2))
+        _rx_fir = _setting("RX_FIR_FLAT")
+        _RX_RETAIN = float(np.sum(_setting("RX_FIR_FLAT") ** 2))
     elif prof.get("rx_fir") == "tail":
-        _rx_fir = RX_FIR_TAIL
-        _RX_RETAIN = float(np.sum(RX_FIR_TAIL ** 2))
+        _rx_fir = _setting("RX_FIR_TAIL")
+        _RX_RETAIN = float(np.sum(_setting("RX_FIR_TAIL") ** 2))
+
+    # --channel: one realisation per run (static channel) or one per burst (block fading), drawn on
+    # their own substream (tag 3) so switching the channel on moves no other draw
+    _ch = prof.get("channel")
+    if _ch:
+        _bank = _channel_bank(_ch["bank"])
+        # seed below 2^53 so the float ground truth holds it exactly: per-burst indices are
+        # default_rng([chan_seed, 3]) -> pick(bank, ., n_bursts). Radio and config go into the
+        # seed: the main stream's state repeats across configs of a radio for one --seed, and
+        # without them every config (band, gain) got the same realisation in every run.
+        _salt = (zlib.crc32(str(prof.get("radio", "")).encode()),
+                 zlib.crc32(str(prof.get("config", "")).encode()))
+        _chseed = _child_seed(rng, "channel", *_salt)
+        _chrng = _child_rng(rng, "channel", *_salt)
+        # one index per burst; a static channel repeats the run's one draw
+        _chidx = (_chb.pick(_bank, _chrng, size=n_bursts) if _ch["per_burst"]
+                  else np.full(n_bursts, _chb.pick(_bank, _chrng)))
+        p["chan_idx"] = float(_chidx[0]) if not _ch["per_burst"] else -1.0
+        p["chan_seed"] = float(_chseed)
+        _ix = _chidx if _ch["per_burst"] else _chidx[:1]      # the realisations used, each once
+        # the bank's wideband gain (sum |h|^2); what the burst sees in band is chan_fade_db below
+        p["chan_gain_db"] = float(10 * np.log10(np.mean(10 ** (np.asarray(_bank["gain_db"], float)[_ix] / 10))))
+        _chratio = []
+        p["chan_rms_delay_ns"] = float(np.mean(np.asarray(_bank["rms_delay_ns"], float)[_ix]))
 
     rx = np.zeros(n_bursts * BURST_SPACING, dtype=np.complex64)
     # --rx-tail-fir: the AWGN kept apart and filtered on its own (tail-shaped filter)
     _rxn = None
     if prof.get("rx_noise_fir") == "tail":
         _rxn = np.zeros(n_bursts * BURST_SPACING, dtype=np.complex64)
-        _RX_RETAIN = float(np.sum(RX_FIR_TAIL ** 2))
+        _RX_RETAIN = float(np.sum(_setting("RX_FIR_TAIL") ** 2))
     # transmit-envelope gate for the post-filter floor, from the waveform
     # before AWGN so it reaches ~0 where the TX is idle
     gate = np.zeros(n_bursts * BURST_SPACING, dtype=np.float32)
     for j in range(n_bursts):
         b = base
+        # the image-free burst through the same steps up to the PA (I/Q-path term source; IQ block first only)
+        _bq = _base0 if _iqc is not None else None
+        _phi = None     # I/Q-path term: the LO phases applied to b, kept (samples, rad)
         # phase noise at symbol rate, interpolated up to sample rate (the curve
         # is defined up to the symbol-rate Nyquist)
+        _ph_s = None
         if _pn_run is not None:
             # this burst's slice of the run-long process, by its nominal slot
-            ph = _pn_run[j * _slot:j * _slot + _n_sym]
-            b = b * np.exp(1j * np.interp(_x_samp, _x_sym, ph))
+            if prof.get("pn_sample_rate"):
+                _ph_s = _pn_run[j * _slot * SPS:j * _slot * SPS + BURST_LEN]
+            else:
+                ph = _pn_run[j * _slot:j * _slot + _n_sym]
+                _ph_s = np.interp(_x_samp, _x_sym, ph)
+            b = b * np.exp(1j * _ph_s)
             # advance the main stream as the per-burst draw would (and discard
             # it), so the two phase-noise models differ only in phase noise
             if _pn_amp is not None:
-                _pn_draw(_pn_amp, _n_sym, rng)
+                _pn_draw(_pn_amp, _n_sym, rng, _nyq)
         elif pn_mask is not None:
-            ph = _pn_draw(_pn_amp, _n_sym, rng)
-            b = b * np.exp(1j * np.interp(_x_samp, _x_sym, ph))
+            ph = _pn_draw(_pn_amp, _n_sym, rng, _nyq)
+            _ph_s = np.interp(_x_samp, _x_sym, ph)
+            b = b * np.exp(1j * _ph_s)
         elif pn["tangential_deg"] > 0:          # fallback: no mask fitted yet
             ph = np.deg2rad(rng.normal(0, pn["tangential_deg"], _n_sym))
-            b = b * np.exp(1j * np.interp(_x_samp, _x_sym, ph))
+            _ph_s = np.interp(_x_samp, _x_sym, ph)
+            b = b * np.exp(1j * _ph_s)
+        if _bq is not None and _ph_s is not None:
+            _bq = _bq * np.exp(1j * _ph_s)
+        if _iqc is not None:
+            _phi = _ph_s
+            # the burst transient is an LO phase too (it follows the carrier, not the gain), and on
+            # real 89_433 the conj(s)^3 term does not turn with it between preamble and data
+            if _ph_t is not None:
+                _phi = _ph_t if _phi is None else _phi + _ph_t
         if _far_amp is not None:
-            b = b * np.exp(1j * _pn_draw(_far_amp, BURST_LEN, _far_rng))
+            _ph_f = _pn_draw(_far_amp, BURST_LEN, _far_rng, _nyq)
+            b = b * np.exp(1j * _ph_f)
+            if _bq is not None:
+                _bq = _bq * np.exp(1j * _ph_f)
+            if _iqc is not None:
+                _phi = _ph_f if _phi is None else _phi + _ph_f
         # radial (AM) filler: off unless --radial-filler (0 in every profile)
         if pn["radial_pct"] > 0:
             am = rng.normal(0, pn["radial_pct"] / 100.0, _n_sym)
             b = b * (1 + np.interp(_x_samp, _x_sym, am))
+            if _bq is not None:
+                _bq = _bq * (1 + np.interp(_x_samp, _x_sym, am))
         b = b / np.sqrt(np.mean(np.abs(b[DATA_START:DATA_END]) ** 2))
+        if _bq is not None:
+            _bq = _bq / np.sqrt(np.mean(np.abs(_bq[DATA_START:DATA_END]) ** 2))
+        # --iq-before-pa: the IQ block on the PA input; every normalisation after it sees the image. The I/Q-path
+        # term keeps the image-free input (the baseband I/Q paths come before the modulator)
+        if prof.get("iq_before_pa"):
+            _bq = b
+            b = add_iq_imbalance(b, IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
         # PA, then ISI. This burst's PA-modulation phasor, shared by both parts:
         _rot = (np.exp(1j * (2 * np.pi * prof["pa_mod"]["freq_hz"] * (j + first_burst) * BURST_SPACING / FS
                              + _pa_mod_phase)) if _pa_mod_phase is not None else None)
@@ -1510,7 +1978,37 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
                    "A": prof.get("pa_A", 1e6), "p": 3.0}
         _pa_in = b
         b = _pa(_pa_in, _pa_par)
-        if _rot is not None and "b" in _PA_MOD_MODE:
+        _v_iq = None
+        if _iqc is not None:
+            # carried through the same linear steps as b (taps, settling, ripple) and added after
+            # the normalisation, which is taken from b alone, so its magnitude swing is kept
+            # The I/Q paths are at baseband, before the mixer, so the LO phase (phase noise and the
+            # burst transient's phase) multiplies the product and the signal alike: build it from
+            # the signal without them, then rotate
+            _kap = -_iqK * _rot
+            _rpn = np.exp(1j * _phi) if _phi is not None else None
+            _src = _pa_in if _bq is None else _bq      # image-free when the IQ block sits before the PA
+            _s0 = _src * np.conj(_rpn) if _rpn is not None else _src
+            _a2s = np.abs(_s0) ** 2
+            _c3 = _s0.conj() ** 3
+            _v_iq = (_kap * (complex(*_iqc["c3"]) * _c3 + complex(*_iqc["c3_env"]) * _a2s * _c3)
+                     + np.conj(_kap) * (complex(*_iqc["s5"]) + complex(*_iqc.get("s5_env", (0.0, 0.0)))
+                                        * _a2s) * _s0 ** 5)
+            if _rpn is not None:
+                _v_iq = _v_iq * _rpn
+            # the same output gain as the compressed burst: _pa rescales its output to the input's
+            # data power, i.e. divides the raw compressed burst by its rms (~0.76 at |b| 0.19)
+            if _pa_par["kind"] == "cubic":
+                _a2 = np.abs(_pa_in[DATA_START:DATA_END]) ** 2
+                _raw = _pa_in[DATA_START:DATA_END] * (1 + complex(_pa_par["b_re"], _pa_par["b_im"]) * _a2
+                                                      + _pa_par["b5"] * _a2 ** 2)
+                _v_iq = _v_iq * np.sqrt(np.mean(_a2) / np.mean(np.abs(_raw) ** 2))
+            _v_iq = _isi_wave(_v_iq, taps, lags)
+            if _set_phase is not None:
+                _v_iq = _v_iq * _set_phase
+            if _rip_fir is not None:
+                _v_iq = np.convolve(_v_iq, _rip_fir, mode="same")
+        if _rot is not None and "b" in _PA_MOD_MODE and _iqc is None:
             # the cubic modulated per burst, on the data portion only (the real
             # preamble barely carries it), contributing only its shape: its mean
             # complex gain is projected out, since the gain step below already
@@ -1545,22 +2043,63 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
             b = b * _set_phase
         if _rip_fir is not None:
             b = np.convolve(b, _rip_fir, mode="same")
-        b = b / np.sqrt(np.mean(np.abs(b[DATA_START:DATA_END]) ** 2))
+        # --static-swing: what the PA, ISI, settling and ripple did to this burst, in band, swinging with the
+        # I/Q-path phasor; formed from the burst before the I/Q-path term is added (phase noise and the cubic
+        # route's transient are in both b and _pa_in, so they are not part of it)
+        _w_sw = (_static_swing(b, _pa_in if _set_phase is None else _pa_in * _set_phase, _kap, _ssw)
+                 if _ssw is not None else None)
+        _n = np.sqrt(np.mean(np.abs(b[DATA_START:DATA_END]) ** 2))
+        if _w_sw is not None:
+            b = (b + _v_iq + _w_sw) / _n
+        else:
+            b = b / _n if _v_iq is None else (b + _v_iq) / _n
+        if prof.get("leak_before_pa"):
+            # --leak-before-pa: the leak also enters the PA with the burst. Its cross terms go through the same linear
+            # blocks as the burst; the tone at the PA input is the output tone over G0, the DC gain of those blocks
+            # and of the normalisation, so the tail reads as before and the in-burst DC is (1 + 2b) times the tone
+            _tone = 10 ** (_leak_dbc / 20.0) * np.exp(1j * (
+                p["leak_phase_rad"] + 2 * np.pi * prof.get("lo_leak_offset_hz", 0.0) / FS
+                * (np.arange(len(b)) + (j + first_burst) * BURST_SPACING)))
+            _G0 = (1 + sum(taps)) * (np.sum(_rip_fir) if _rip_fir is not None else 1.0) / _n
+            _dl = _isi_wave(_pa_leak_terms(_pa_in, _pa_par, _tone / _G0), taps, lags)
+            if _set_phase is not None:
+                _dl = _dl * _set_phase
+            if _rip_fir is not None:
+                _dl = np.convolve(_dl, _rip_fir, mode="same")
+            b = b + _dl / _n
         # PA gain modulation, after the normalisation (which would remove its
         # magnitude): a step in the data portion's complex gain at DATA_START
-        if _rot is not None and "data" in _PA_MOD_MODE:
+        if _rot is not None and "data" in _PA_MOD_MODE and _iqc is None:
             b = b.copy()
             b[DATA_START:] = b[DATA_START:] * (1.0 + _mod_amp * _rot)
         if _bb is not None and prof.get("pa_mod_shaped"):
             b = b + _bb * _rot
         elif _bb is not None:
             b = b * (1.0 + _bb * _rot)
-        b = add_iq_imbalance(b, IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
+        if not (prof.get("iq_at_modulator") or prof.get("iq_before_pa")):
+            b = add_iq_imbalance(b, IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
         # TX LO leakage: a tone lo_leak_offset_hz from the CFO (0 with
         # --old-leakage), phase continuous across bursts
         b = b + 10 ** (_leak_dbc / 20.0) * np.exp(1j * (
             p["leak_phase_rad"] + 2 * np.pi * prof.get("lo_leak_offset_hz", 0.0) / FS
             * (np.arange(len(b)) + (j + first_burst) * BURST_SPACING)))
+        # --channel: everything transmitted (leakage included) goes through it; the receiver's CFO,
+        # DC, clock and noise come after. Default: the data power is put back, so the SNR is as set.
+        # --channel-fade: the noise stays referenced to the power before the channel, so the
+        # burst's SNR moves with the channel gain.
+        _fade_db = 0.0
+        _b_tx, _ch_scale = b, 1.0           # the transmitted burst, for the gap below
+        if _ch:
+            _p0 = float(np.mean(np.abs(b[DATA_START:DATA_END]) ** 2))
+            b = _chb.apply_taps(b, _bank["taps"][_chidx[j]],
+                                _bank["l_min"])
+            _p1 = float(np.mean(np.abs(b[DATA_START:DATA_END]) ** 2))
+            _chratio.append(_p1 / _p0)
+            if _ch["fade"]:
+                _fade_db = 10 * np.log10(_p1 / _p0)
+            else:
+                _ch_scale = np.sqrt(_p0 / _p1)
+                b = b * _ch_scale
         # one CFO per run, phase continuous across bursts; no per-burst dither
         # (the measured per-burst scatter is mostly the estimator's floor, and
         # the slow LO wander comes from the continuous phase noise)
@@ -1585,9 +2124,15 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         # gate from the clean envelope, smoothed over ~1 symbol
         _e = np.convolve(np.abs(b) ** 2, np.ones(SPS) / SPS, mode="same")
         _b0 = b
-        b = add_awgn_snr(b, -10 * np.log10(max(eff, tot * 1e-3))
-                         + 10 * np.log10(ratio), db=True, rng=rng)
+        _snr_arg = -10 * np.log10(max(eff, tot * 1e-3)) + 10 * np.log10(ratio) + _fade_db
+        b = add_awgn_snr(b, _snr_arg, db=True, rng=rng)
         pos = j * BURST_SPACING + shift
+        if pos < 0 or pos >= rx.size:
+            # only a clock offset far outside any measured radio gets here (about 1300 ppm
+            # over 762 bursts); skipping the burst would move every later random draw
+            raise SystemExit(f"burst {j} would start at sample {pos}, outside the capture "
+                             f"(0..{rx.size - 1}): the clock offset has drifted the bursts by {shift} "
+                             "samples. Use fewer bursts per run or a smaller clock offset.")
         # a fast clock can push the last burst past the capture's end: keep what fits
         n = min(BURST_LEN, rx.size - pos)
         if _rxn is not None:
@@ -1596,6 +2141,49 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         rx[pos:pos + n] = b[:n].astype(np.complex64)
         gate[pos:pos + n] = np.sqrt(
             _e[:n] / max(float(np.mean(_e[DATA_START:DATA_END])), 1e-30))
+        # The gap after this burst, up to the next burst's start (or the capture's end): the
+        # null tail continued on the same formulas (transmit sample k = BURST_LEN ...), i.e. the
+        # leak tone through the channel, the CFO, the receiver DC, and noise at this burst's
+        # level. The transmit gate stays 0 there (the post-filter floor is transmit-gated).
+        if _gap_rng is not None:
+            if j + 1 < n_bursts:
+                _t1 = p["cp0_samp"] + advance * (j + 1)
+                _end = (j + 1) * BURST_SPACING + int(round(_t1 - ((_t1 + 0.5) % 1.0 - 0.5)))
+            else:
+                _end = rx.size
+            _g0 = pos + BURST_LEN
+            _ng = min(_end, rx.size) - _g0
+            if _ng > 0:
+                _k = np.arange(BURST_LEN, BURST_LEN + _ng)
+                _t0 = (j + first_burst) * BURST_SPACING
+                _gl = 10 ** (_leak_dbc / 20.0) * np.exp(1j * (
+                    p["leak_phase_rad"] + 2 * np.pi * prof.get("lo_leak_offset_hz", 0.0) / FS * (_k + _t0)))
+                # the channel's output after the burst: the burst's spill + the leak. The burst
+                # itself still sees silence around it, so the gap's leak does not reach back into
+                # its last samples, or on into the next burst's first (the leak times a side tap,
+                # over a few samples)
+                if _ch:
+                    _ext = np.concatenate([_b_tx, _gl])
+                    _gl = _chb.apply_taps(_ext, _bank["taps"][_chidx[j]], _bank["l_min"])[BURST_LEN:] * _ch_scale
+                _gl = _gl * np.exp(1j * (p["phi0_rad"] + 2 * np.pi * cfo_hz / FS * (_t0 + _k)))
+                _gl = _gl + dc * np.exp(1j * p["dc_phase_rad"])
+                # add_awgn_snr's level for this burst: its signal power over 10^(snr/10)
+                _np = float(np.mean(np.abs(_b0) ** 2)) / 10 ** (_snr_arg / 10)
+                _gn = np.sqrt(_np) * (_gap_rng.normal(0.0, np.sqrt(2) / 2, _ng)
+                                      + 1j * _gap_rng.normal(0.0, np.sqrt(2) / 2, _ng))
+                if _rxn is not None:
+                    _rxn[_g0:_g0 + _ng] = _gn.astype(np.complex64)
+                    rx[_g0:_g0 + _ng] = _gl.astype(np.complex64)
+                else:
+                    rx[_g0:_g0 + _ng] = (_gl + _gn).astype(np.complex64)
+
+    if _ch and _chratio:
+        # in-band power change through the channel, mean over the run's bursts: with --channel-fade
+        # the SNR change, otherwise what the rescale undid
+        p["chan_fade_db"] = float(10 * np.log10(np.mean(_chratio)))
+        if _ch["per_burst"]:
+            # each burst's own in-band change (its SNR shift with --channel-fade)
+            p["chan_fade_db_burst"] = [float(10 * np.log10(r)) for r in _chratio]
 
     # Receiver: the spur (opt-in) acts on everything reaching the receiver,
     # indexed from the capture start; then the receive filter, once over the
@@ -1606,12 +2194,14 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
             _rxn = add_rx_spur(_rxn, prof["rx_spur"]["amps_rad"], prof["rx_spur"]["phases_rad"])
     rx = add_decimation_filter(rx, FS, fir=_rx_fir).astype(np.complex64)
     if _rxn is not None:
-        rx = (rx + add_decimation_filter(_rxn, FS, fir=RX_FIR_TAIL)).astype(np.complex64)
+        rx = (rx + add_decimation_filter(_rxn, FS, fir=_setting("RX_FIR_TAIL"))).astype(np.complex64)
     # Post-filter floor, flat in frequency, relative to the in-band noise, and
     # gated by the transmit envelope: real captures show it only while
     # transmitting, and it is incoherent (it averages down across bursts).
     # Mechanism not established (receiver nonlinearity or ADC products fit).
-    _fl = 10 ** (-p["snr_db"] / 10.0) * 10 ** (RX_FLOOR_DBC / 10.0)
+    # (profile "rx_floor_off", set only by the builder's --strip floor: drawn as usual, so the
+    # random stream is unchanged, and scaled to zero)
+    _fl = 0.0 if prof.get("rx_floor_off") else 10 ** (-p["snr_db"] / 10.0) * 10 ** (RX_FLOOR_DBC / 10.0)
     rx = (rx + np.sqrt(_fl / 2.0) * gate
           * (rng.standard_normal(rx.size)
              + 1j * rng.standard_normal(rx.size))).astype(np.complex64)
@@ -1655,10 +2245,22 @@ def write_run(root, idx, tx, rx, prof, stamp):
     (vd / f"capture_{ts}_combined.sigmf-meta").write_text(json.dumps(mr, indent=2))
 
 
+def truth_fields(p, burst_idx=None):
+    """A run's drawn parameters as ground-truth fields: scalars as floats, per-burst lists as
+    lists (only the entries in burst_idx, in that order, when given)."""
+    return {k: (float(v) if np.ndim(v) == 0
+                else [float(v[i]) for i in (range(len(v)) if burst_idx is None else burst_idx)])
+            for k, v in p.items()}
+
+
 def generate(prof, var, n_runs, n_bursts, out, seed=0, verbose=True,
              write_data=True):
     """write_data=False replays the parameter draws and writes ground truth
     WITHOUT the waveforms -- for recovering provenance of an existing set."""
+    # The run stream depends on seed only, so for one seed every config of a radio repeats the
+    # same draws. Kept: salting it would change the default output. Callers that need distinct
+    # streams salt the seed themselves (build_burst_dataset.py does, with crc32 of radio/config);
+    # the channel substream mixes in radio and config on its own.
     rng = np.random.default_rng(seed)
     stamp = datetime.now(timezone.utc)
     root = Path(out)
@@ -1670,7 +2272,7 @@ def generate(prof, var, n_runs, n_bursts, out, seed=0, verbose=True,
         tx, rx, p = synth_run(prof, var, rng, state, n_bursts)
         if write_data:
             write_run(root, r + 1, tx, rx, prof, stamp)
-        truth.append(dict(run=r + 1, **{k: float(v) for k, v in p.items()}))
+        truth.append(dict(run=r + 1, **truth_fields(p)))
         if verbose and ((r + 1) % 10 == 0 or r == 0):
             print(f"  run {r + 1}/{n_runs}  ({rx.nbytes / 2**20:.0f} MB)")
     root.mkdir(parents=True, exist_ok=True)
@@ -1767,34 +2369,49 @@ def describe(prof, var):
               f"x fleet cubic shape on the data portion; preamble "
               + ("MEASURED profile (srrc_preamble_transient.json)"
                  if prof.get("preamble_transient")
-                 else "EXTRAPOLATED cubic (--cubic-preamble)"))
+                 else "data-portion cubic EXTRAPOLATED backwards"))
     elif prof.get("settling"):
         _s = [complex(a, b_) for a, b_ in prof["settling"]]
         print(f"  {'settling':<18}{'':>14}   fitted complex cubic, |profile| "
               f"span {abs(sum(_s)):.4f}  on the data portion; preamble "
               + ("MEASURED profile (srrc_preamble_transient.json)"
                  if prof.get("preamble_transient")
-                 else "EXTRAPOLATED cubic (--cubic-preamble)"))
+                 else "data-portion cubic EXTRAPOLATED backwards"))
     if prof.get("pa_mod"):
-        print(f"  {'pa gain mod':<18}{'':>14}   {100 * prof['pa_mod']['amp']:.2f} % at "
+        print(f"  {'gain-89 mod':<18}{'':>14}   {100 * prof['pa_mod']['amp']:.2f} % at "
               f"{prof['pa_mod']['freq_hz']:+.2f} Hz (burst rate), fleet   "
-              + ("INJECTED" if prof.get("pa_mod_enabled") else "off (--no-pa-mod)"))
+              + ("INJECTED" if prof.get("pa_mod_enabled") else "off (--no-gain89-mod)"))
         if prof.get("pa_mod_enabled"):
             _ps = var.get("pa_mod_phase_rad")
             print(f"  {'pa mod phase':<18}{'':>14}   at the first burst: "
                   + (f"{np.degrees(prof['pa_mod_phase_rad']):+.1f} deg, Gaussian sd "
                      f"{np.degrees(_ps['sd']):.1f} deg (measured)" if _ps
-                     else "uniform (--random-pa-mod-phase, or not measured)"))
-            print(f"  {'pa mod swing':<18}{'':>14}   "
-                  + (f"cubic and ISI taps (measured, data portion), depth x{prof['pa_mod'].get('depth_scale', 1.0):g}" if prof.get("pa_mod_swing")
-                     else "cubic only, in phase (--old-pa-mod-swing, or not measured)"))
+                     else "uniform per run (not measured)"))
+            if prof.get("iq_path_cubic"):
+                _q = prof["iq_path_cubic"]
+                print(f"  {'iq-path cubic':<18}{'':>14}   kap conj(s)^3 x ({_q['c3'][0]:+.3f}{_q['c3'][1]:+.3f}j"
+                      f" + ({_q['c3_env'][0]:+.3f}{_q['c3_env'][1]:+.3f}j)|s|^2) + conj(kap) s^5 x "
+                      f"({_q['s5'][0]:+.4f}{_q['s5'][1]:+.4f}j + ({_q.get('s5_env', (0, 0))[0]:+.4f}"
+                      f"{_q.get('s5_env', (0, 0))[1]:+.4f}j)|s|^2) ({_q.get('pair', 'fleet')} pair), "
+                      f"|kap| = {_q['k3_per_amp']:g} x strength; "
+                      f"replaces the gain step, swings and broadband (default at 89_433; "
+                      f"--gain-step-mod for the earlier model)")
+                if prof.get("static_swing"):
+                    _c = {k: complex(*v) for k, v in prof["static_swing"].items()}
+                    print(f"  {'static swing':<18}{'':>14}   in-band static distortion x (co kap + ctr conj(kap) "
+                          f"+ co2 kap^2 + ctr2 conj(kap)^2), co {_c['co']:.3f}, ctr {_c['ctr']:.3f}, "
+                          f"co2 {_c['co2']:.2f}, ctr2 {_c['ctr2']:.2f} (--static-swing, data/static_swing.json)")
+            else:
+                print(f"  {'pa mod swing':<18}{'':>14}   "
+                      + (f"cubic and ISI taps (measured, data portion), depth x{prof['pa_mod'].get('depth_scale', 1.0):g}" if prof.get("pa_mod_swing")
+                         else "cubic only, in phase with the gain step"))
             if prof.get("pa_mod_per_b"):
                 _k = prof["pa_mod"]["per_b"]
                 _absb = abs(complex(prof["pa_b_re"], prof["pa_b_im"])
                             - complex(*prof.get("pa_b_quintic_shift", (0.0, 0.0))))
                 print(f"  {'pa mod strength':<18}{'':>14}   per unit |b|: gain step {_k['amp']:.4f} x |b| "
                       f"= {100 * _k['amp'] * _absb:.2f} % for this radio (|b| {_absb:.4f}); "
-                      f"--fleet-pa-mod-size = {100 * prof['pa_mod']['amp']:.2f} % for every radio")
+                      f"fleet value {100 * prof['pa_mod']['amp']:.2f} %")
             if prof.get("pa_mod_inband"):
                 print(f"  {'pa mod in-band':<18}{'':>14}   cubic swing band-limited to the signal band, "
                       f"depth x{prof['pa_mod']['inband_depth']:g} (--pa-mod-full)")
@@ -1812,20 +2429,20 @@ def describe(prof, var):
               f"b {prof['pa_b_re']:+.4f}{prof['pa_b_im']:+.4f}j")
     else:
         print(f"  {'pa coefficients':<18}{'':>14}   ripple_fit (joint least squares)"
-              f" -- --no-pa-clean, or no pa_clean block")
+              f" (no pa_clean refit in use)")
     print(f"  {'rx filter':<18}{'':>14}   BB60 anti-alias, "
           + {"measured": "measured response",
              "tail": "real null-tail spectrum (flat to 1.7 MHz)"}.get(
                 prof.get("rx_fir", "measured"),
                 "passband flattened (the fits already contain the measured passband)")
-          + ("; the noise through the real null-tail spectrum (--rx-tail-fir)"
+          + ("; the noise through the real null-tail spectrum"
              if prof.get("rx_noise_fir") == "tail" else ""))
     if prof.get("rx_spur"):
         _a = np.degrees(prof["rx_spur"]["amps_rad"])
         print(f"  {'rx spur':<18}{'':>14}   receiver PM, 1168-sample period "
               f"(4280.8 Hz): {_a[0]:.3f} / {_a[1]:.3f} deg peak (fund. / 2nd), "
               f"fleet   " + ("INJECTED" if prof.get("rx_spur_enabled")
-                             else "off (enable with --rx-spur)"))
+                             else "off (--rx-spur, or Python rx_spur=True, adds it)"))
     if prof.get("pn_mask") and not prof.get("pn_continuous"):
         print(f"  {'pn':<18}{'':>14}   1/f^a mask, per burst, slope "
               f"{prof.get('pn_slope_db_dec', 0):+.2f} dB/dec, level "
@@ -1837,9 +2454,10 @@ def describe(prof, var):
               + ("the fleet's median curve" if prof.get("pn_curve_fitted") is not None
                  else "slow part fleet, in-burst part "
                  + ("FLEET MEAN" if prof.get("pn_level_shared") else "this radio"))
-              + ":   " + ("USED, one continuous draw per run"
+              + ":   " + (("USED, one continuous draw per run at the sample rate (--pn-sample-rate)"
+                           if prof.get("pn_sample_rate") else "USED, one continuous draw per run")
                           if prof.get("pn_continuous")
-                          else "not used (--per-burst-pn)"))
+                          else "not used: the per-burst mask instead"))
         _c = prof["pn_curve"]
         for i in range(0, len(_c), 7):
             print(f"  {'':<18}{'':>14}   " + "  ".join(
@@ -1847,10 +2465,15 @@ def describe(prof, var):
     if prof.get("pn_far_db") is not None:
         print(f"  {'pn far':<18}{'':>14}   {prof['pn_far_db']:.1f} dB(rad^2/Hz) flat 0.5-1.5 MHz, "
               f"per burst at the sample rate (--pn-far)")
+    if prof.get("channel"):
+        _c = prof["channel"]
+        print(f"  {'channel':<18}{'':>14}   {_chb.describe(_channel_bank(_c['bank']))}; "
+              f"{'per burst' if _c['per_burst'] else 'per run'}, "
+              f"{'SNR fades with the gain' if _c['fade'] else 'SNR as set'} (--channel)")
     if prof.get("leak_tail_cal"):
         _lc = prof["leak_tail_cal"]
         print(f"  {'leak cal':<18}{'':>14}   injected = table level {_lc['gain_db']:+.2f} dB "
-              f"+ coherent {_lc['add_dbc']:.1f} dB (--leak-cal)")
+              f"+ coherent {_lc['add_dbc']:.1f} dB (--leak-tail-cal)")
     print(f"  {'pn (diag)':<18}{'':>14}   {prof['pn_tangential_deg']:.3f} deg "
           f"tangential gap left by the ISI taps (NOT injected)")
     print(f"  {'':<18}{'':>14}   {prof['pn_radial_pct']:.3f} % radial injected"
@@ -1862,135 +2485,140 @@ def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Generate a multi-run synthetic capture set from a measured "
                     "device profile plus a run-to-run variation spec.")
-    ap.add_argument("--radio", default="30BF7B6")
-    ap.add_argument("--config", default="77_433", help="77_433 or g77_433")
-    ap.add_argument("--runs", type=int, default=50)
-    ap.add_argument("--bursts", type=int, default=762)
-    ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--out", default=None, help="output sweep directory")
-    ap.add_argument("--radial-filler", action="store_true",
-                    help="inject the unmodelled radial remainder (off by default)")
-    ap.add_argument("--per-burst-pn", action="store_true",
-                    help="the PREVIOUS phase-noise model: the in-burst 1/f^a mask "
-                         "drawn independently per burst (no burst-to-burst LO "
-                         "wander). Reproduces datasets made before 2026-09-27 bit "
-                         "for bit. Default: one curve, one continuous draw per run")
-    ap.add_argument("--cubic-preamble", action="store_true",
-                    help="the PREVIOUS burst transient in the preamble: the data-"
-                         "portion cubic extrapolated backwards (1.4-1.6x the real "
-                         "preamble offset). Default: the measured preamble profile")
-    # accepted for old command lines; continuous is the default now
-    ap.add_argument("--continuous-pn", action="store_true", help=argparse.SUPPRESS)
-    ap.add_argument("--no-pa-clean", dest="pa_clean", action="store_false", default=True,
-                    help="use ripple_fit's PA cubic + taps (the joint least squares) "
-                         "instead of the clean refit (pa_clean block, fitted through the "
-                         "generator's own chain; ON by default since 2026-09-30). "
-                         "Reproduces earlier datasets")
-    # accepted for old command lines; the clean refit is the default now
-    ap.add_argument("--pa-clean", dest="pa_clean", action="store_true", help=argparse.SUPPRESS)
-    ap.add_argument("--no-pa-mod", dest="pa_mod", action="store_false", default=True,
-                    help="leave out the gain-89 PA modulation (fleet-common data-portion "
-                         "gain + cubic modulation at -2.15 / -2.38 Hz, 433 / 915 MHz; ON by "
-                         "default since 2026-09-30). Reproduces earlier datasets")
-    # accepted for old command lines; the modulation is on by default now
-    ap.add_argument("--pa-mod", dest="pa_mod", action="store_true", help=argparse.SUPPRESS)
-    ap.add_argument("--old-leakage", action="store_true",
-                    help="the PREVIOUS TX LO leakage and CFO: the characterisation log's "
-                         "values (leakage read +-5 Hz around the biased x^4 CFO, as a "
-                         "fitted mixture; x^4 CFO). Default since 2026-10-01: the level's "
-                         "distribution fitted to the re-measured runs, the tone at the CFO "
-                         "plus the band offset, and the precise CFO (data/lo_leakage.json)")
-    ap.add_argument("--rx-spur", action="store_true",
-                    help="add the BB60 receiver's phase spur (1168-sample period, "
-                         "phase fixed to the capture start) as real captures carry "
-                         "it (off by default; the fitted parameters exclude it)")
-    ap.add_argument("--per-radio-nuisance", action="store_true",
-                    help="the PREVIOUS variation spec: ISI taps, IQ imbalance, RX DC and "
-                         "SNR per radio at the measured spread, CFO at its measured spread. "
-                         "Default since 2026-10-03: fingerprint-only -- those drawn from "
-                         "the fleet, SNR extended FP_SNR_DROP_DB lower, CFO spread "
-                         "widened by the drift measured over a session")
-    ap.add_argument("--snr-drop-db", type=float, default=None,
-                    help=f"fingerprint-only: how far below the fleet's p10 SNR the "
-                         f"per-run draw reaches (default {FP_SNR_DROP_DB:g} dB)")
-    ap.add_argument("--gate-pa-2400", action="store_true",
-                    help="the PREVIOUS 89_2400 PA: cubic gated off. Default since "
-                         "2026-10-03: the clean refit's cubic is injected there")
-    ap.add_argument("--old-pa-mod-swing", action="store_true",
-                    help="the PREVIOUS gain-89 PA modulation: only the cubic swings, in phase with "
-                         "the gain step. Default since 2026-10-04: the ISI taps swing too, and the "
-                         "cubic at its measured direction (pa_gain_mod.json tap_swing)")
-    ap.add_argument("--per-radio-pn", action="store_true",
-                    help="the PREVIOUS phase-noise curve: each radio's own. Default since 2026-10-09 "
-                         "(fingerprint-only): the fleet's median curve for the config")
-    ap.add_argument("--per-radio-transient", action="store_true",
-                    help="the PREVIOUS burst transient level: each radio's own, fixed. Default since "
-                         "2026-10-09 (fingerprint-only): drawn per run from the fleet's levels, since "
-                         "the real level does not follow the radio between capture sessions")
-    ap.add_argument("--old-pa-mod-depth", action="store_true",
-                    help="the PREVIOUS gain-89 PA modulation depth: the swing at the size of its "
-                         "projection on the cubic and taps. Default since 2026-10-04: scaled to the "
-                         "size of the whole real swing (pa_gain_mod.json tap_swing.depth_scale)")
-    ap.add_argument("--pa-mod-full", action="store_true",
-                    help="the full measured gain-89 PA modulation: adds to the cubic and tap swing "
-                         "its in-band-only cubic swing and its broadband part (the burst times a "
-                         "fixed white pattern per run), both rotating with the modulation "
-                         "(pa_gain_mod.json 'inband', 'broadband'). Off by default")
-    ap.add_argument("--fleet-pa-mod-size", action="store_true",
-                    help="the PREVIOUS gain-89 PA modulation strength: the fleet's, the same for "
-                         "every radio. Default since 2026-10-26 at 89_433: proportional to the "
-                         "radio's own |b| (pa_gain_mod.json 'per_b')")
-    ap.add_argument("--pa-quintic", action="store_true",
-                    help="EXPERIMENTAL (89_433, 89_915): add each radio's measured quintic, u + b u|u|^2 + b5 u|u|^4 "
-                         "(pa_quintic.json). Off = the cubic alone, as before")
-    ap.add_argument("--pa-mod-shaped", action="store_true",
-                    help="EXPERIMENTAL (89_433): --pa-mod-full with its broadband part drawn with the "
-                         "measured spectrum (pa_gain_mod.json 'broadband_shape'), additive, rms per unit "
-                         "|b|, in place of the white pattern. Off = as before")
-    ap.add_argument("--pn-far", action="store_true",
-                    help="EXPERIMENTAL (89_2400): phase noise above the curve's 500 kHz end, a flat level "
-                         "from 0.5 to 1.5 MHz, drawn per burst at the sample rate (pn_far.json; the radio's own with "
-                         "--per-radio-pn, else the fleet median). Off = as before")
-    ap.add_argument("--pa-77", action="store_true",
-                    help="EXPERIMENTAL (gain 77): each radio's small measured cubic instead of 0 (pa_77.json, "
-                         "sized so the burst-feature fit reads as on real July). Off = gated to 0, as before")
-    ap.add_argument("--rx-tail-fir", action="store_true",
-                    help="EXPERIMENTAL: the receiver noise filtered to the real null-tail noise spectrum "
-                         "(data/bb60_rx_fir_tail_5msps.npy); the signal keeps its filter. Off = as before. "
-                         "The shipped data (2026-11-11) put signal and noise through it already")
-    ap.add_argument("--leak-phase", action="store_true",
-                    help="EXPERIMENTAL: the leakage angle relative to the signal drawn around the radio's "
-                         "measured value (leak_phase.json). Off = uniform per run, as before")
-    ap.add_argument("--leak-cal", action="store_true",
-                    help="EXPERIMENTAL: inject the leakage so the null-tail tone reads as on real captures "
-                         "(leak_tail_cal.json: a per-band gain and a fixed coherent part). Off = the table's level")
-    ap.add_argument("--no-pa-mod-2400", action="store_true",
-                    help="the PREVIOUS 89_2400: no PA modulation. Default since 2026-10-26: the "
-                         "cubic, taps and gain swing at -4.77 Hz as at 433/915 (pa_gain_mod.json)")
-    ap.add_argument("--random-pa-mod-phase", action="store_true",
-                    help="the PREVIOUS gain-89 PA modulation phase: uniform per run. Default "
-                         "since 2026-10-04: the measured start phase (pa_gain_mod.json)")
-    ap.add_argument("--bb60-passband", action="store_true",
-                    help="the PREVIOUS receive filter: the measured BB60 response including its "
-                         "passband rise, on fits that already contain it. Default since "
-                         "2026-10-04: its flat-passband version on such fits, the measured one "
-                         "on fits made with the passband divided out, and the null-tail filter "
-                         "on fits made with it (the shipped data since 2026-11-11)")
-    ap.add_argument("--raw-taps", action="store_true",
-                    help="the PREVIOUS post-PA linear block: each radio's own two fitted "
-                         "taps (and, fingerprint-only, one of the fleet's tap sets per run). "
-                         "Default since 2026-10-04: one fleet response per config slid in "
-                         "frequency by isi_shift_khz")
-    ap.add_argument("--full-transient", action="store_true",
-                    help="the PREVIOUS burst transient: each radio's own complex cubic "
-                         "(6 numbers). Default since 2026-10-04: one fleet shape per "
-                         "config x the radio's level in degrees (transient_level_deg)")
-    ap.add_argument("--dry-run", action="store_true",
-                    help="print the profile and variation spec, write nothing")
+    H = argparse.SUPPRESS
+    g = ap.add_argument_group("basics")
+    g.add_argument("--radio", default="30BF7B6")
+    g.add_argument("--config", default="77_433", help="<gain>_<band MHz>, e.g. 89_433")
+    g.add_argument("--runs", type=int, default=50)
+    g.add_argument("--bursts", type=int, default=762)
+    g.add_argument("--seed", type=int, default=0)
+    g.add_argument("--out", default=None, help="output sweep directory")
+    g.add_argument("--dry-run", action="store_true",
+                   help="print the profile and variation spec, write nothing")
+
+    g = ap.add_argument_group("variation (what is per radio, what comes from the fleet)")
+    g.add_argument("--per-radio-nuisance", action="store_true",
+                   help="ISI taps, IQ imbalance, RX DC and SNR per radio at the measured spread, CFO at its "
+                        "measured spread. Default (fingerprint-only): those drawn from the fleet, SNR extended "
+                        "lower, CFO spread widened by the drift measured over a session")
+    g.add_argument("--per-radio-pn", action="store_const", const=True, default=None,
+                   help="this radio's own phase-noise curve. Default: the fleet's median curve for the config, "
+                        "except at 89_2400 for the five radios with fast phase noise (pn_curves.json "
+                        "'own_curve_default'), which keep their own")
+    g.add_argument("--per-radio-transient", action="store_true",
+                   help="this radio's own burst transient level, fixed. Default: drawn per run from the fleet's "
+                        "levels, since the real level does not follow the radio between capture sessions")
+    g.add_argument("--snr-drop-db", type=float, default=None,
+                   help=f"fingerprint-only: how far below the fleet's p10 SNR the "
+                        f"per-run draw reaches (default {FP_SNR_DROP_DB:g} dB)")
+
+    g = ap.add_argument_group("optional blocks")
+    g.add_argument("--no-gain89-mod", dest="pa_mod", action="store_false", default=True,
+                   help="leave out the gain-89 burst-to-burst modulation (formerly 'PA modulation'; "
+                        "-2.15 / -2.39 / -4.77 Hz at 433 / 915 / 2400 MHz): at 89_433 the I/Q-path "
+                        "compression product, kap conj(s)^3 with the counter-rotating s^5 pair, turning with "
+                        "the modulation phasor (pa_gain_mod.json 'iq_path_cubic'); elsewhere the gain step")
+    g.add_argument("--rx-spur", dest="rx_spur", action="store_const", const=True, default=None,
+                   help="add the BB60 receiver's phase spur (1168-sample period, "
+                        "phase fixed to the capture start) as real captures carry "
+                        "it. Default: on at 433 and 2400 MHz, off at 915 MHz; this "
+                        "option adds it at 915 MHz too (the fitted parameters exclude it)")
+    # earlier default (before 2026-11-18): no receiver spur unless --rx-spur
+    g.add_argument("--no-rx-spur", dest="rx_spur", action="store_const", const=False, help=H)
+    g.add_argument("--channel", default=None,
+                   help="a propagation channel from a tap bank in data/channels "
+                        "(e.g. tdla_300ns, tdld_30ns, mix; Sionna 3GPP TDL at 5 MS/s, made by "
+                        "make_channel_bank.py). One realisation per run; SNR as set. Off = no channel")
+    g.add_argument("--channel-per-burst", action="store_true",
+                   help="with --channel: a new realisation every burst (block fading)")
+    g.add_argument("--channel-fade", action="store_true",
+                   help="with --channel: the noise referenced to the power before the channel, so the "
+                        "SNR moves with the channel gain (default: data power restored, SNR as set)")
+
+    g = ap.add_argument_group("closer match to real captures (opt-in; the README says what each "
+                              "does to twin-trained nets)")
+    g.add_argument("--match-captures", action="store_true",
+                   help="this config's options below that bring the twins' burst features closest to real "
+                        "captures: " + "; ".join(f"{c} " + " ".join(MATCH_FLAGS[k] for k in v)
+                                                 for c, v in MATCH_CAPTURES.items())
+                        + "; none at 915 MHz")
+    g.add_argument("--pa-quintic", action="store_true",
+                   help="89_433, 89_915: add each radio's measured quintic, u + b u|u|^2 + b5 u|u|^4 "
+                        "(pa_quintic.json). Off = the cubic alone")
+    g.add_argument("--per-radio-iq-phase", action="store_true",
+                   help="each radio's measured IQ phase imbalance (iq_phase.json: July mean from the iq_time "
+                        "estimator, plus the fleet's run spread beyond its floor) in place of the fleet draw, and the "
+                        "IQ block at the modulator, before the burst transient, phase noise, PA and ISI, so the image "
+                        "goes through the LO's phases and the RF response as the signal does; configs in "
+                        "iq_phase.json only. Amplitude keeps its draw. Off = the fleet draw, IQ after the ripple")
+    g.add_argument("--iq-at-modulator", action="store_true",
+                   help="the IQ block at the modulator, as --per-radio-iq-phase places it, with the fleet draws: "
+                        "first, before the burst transient, phase noise, PA and ISI. Any config. Off = after the ripple")
+    g.add_argument("--iq-before-pa", action="store_true",
+                   help="the IQ block on the PA input, after phase noise and before the PA, ISI, settling and ripple. "
+                        "Off = after the ripple")
+    g.add_argument("--leak-before-pa", action="store_true",
+                   help="the TX leak also enters the PA with the burst: the cubic's cross terms (in-burst DC 1 + 2b "
+                        "times the tail tone) are added; the tail and gap tone are unchanged. Off = the leak after the PA")
+    g.add_argument("--pa-gain77", dest="pa_77", action="store_true",
+                   help="gain 77: each radio's small measured cubic instead of 0 (pa_77.json, "
+                        "sized so the burst-feature fit reads as on real July). Off = gated to 0")
+    g.add_argument("--pn-sample-rate", action="store_true",
+                   help="phase noise drawn at the sample rate from curves that reach 2.5 MHz "
+                        "(pn_curves_fs.json), in place of the 1 MHz draw interpolated to the sample rate; "
+                        "takes the place of --pn-far, also in --match-captures")
+    g.add_argument("--pn-far", action="store_true",
+                   help="89_2400: phase noise above the curve's 500 kHz end, a flat level "
+                        "from 0.5 to 1.5 MHz, drawn per burst at the sample rate (pn_far.json; the radio's "
+                        "own where its curve is its own, else the fleet median)")
+    g.add_argument("--leak-tail-cal", dest="leak_cal", action="store_true",
+                   help="inject the leakage so the null-tail tone reads as on real captures "
+                        "(leak_tail_cal.json: a per-band gain and a fixed coherent part). Off = the table's level")
+    g.add_argument("--leak-phase", action="store_true",
+                   help="the leakage angle relative to the signal drawn around the radio's "
+                        "measured value (leak_phase.json). Off = uniform per run")
+    g.add_argument("--pa-mod-full", action="store_true",
+                   help="earlier extension of the gain-89 modulation (block 5): adds to the default gain step "
+                        "and swings an in-band-only cubic swing and a broadband part (the burst times a white "
+                        "pattern per run), and turns the modulation on at gain 77. At 89_433 it brings back "
+                        "the earlier gain-step model in place of the I/Q-path default")
+    g.add_argument("--pa-mod-shaped", action="store_true",
+                   help="earlier model of block 5 (89_433): --pa-mod-full with its broadband part drawn with "
+                        "the measured spectrum (pa_gain_mod.json 'broadband_shape'), additive, rms per unit |b|; "
+                        "in place of the I/Q-path default")
+    g.add_argument("--static-swing", action="store_true",
+                   help="89_433, with the I/Q-path default of block 5: a symbol-level stand-in for the parts of the "
+                        "modulation the default leaves out (README, block 5). Adds the burst's fixed distortion (PA, "
+                        "ISI, settling, ripple), in the signal band, times the modulation phasor once and twice per "
+                        "cycle, at the size measured on real captures (static_swing.json). Off = not added")
+
+    # Hidden: old spellings of renamed flags, and options that reproduce earlier versions.
+    # All still work; CHANGELOG.md "Reproducing earlier versions" lists each with its date.
+    ap.add_argument("--no-pa-mod", dest="pa_mod", action="store_false", help=H)
+    ap.add_argument("--pa-77", dest="pa_77", action="store_true", help=H)
+    ap.add_argument("--leak-cal", dest="leak_cal", action="store_true", help=H)
+    ap.add_argument("--pa-mod", dest="pa_mod", action="store_true", help=H)
+    ap.add_argument("--no-pa-clean", dest="pa_clean", action="store_false", default=True, help=H)
+    ap.add_argument("--pa-clean", dest="pa_clean", action="store_true", help=H)
+    ap.add_argument("--continuous-pn", action="store_true", help=H)
+    ap.add_argument("--iq-path-cubic", dest="iq_path_cubic", action="store_const", const=True, default=None,
+                    help=H)                 # the default at 89_433 since 2026-11-17
+    ap.add_argument("--gain-step-mod", dest="iq_path_cubic", action="store_const", const=False, help=H)
+    ap.add_argument("--fleet-pn", dest="per_radio_pn", action="store_const", const=False,
+                    help=H)                 # every radio on the fleet curve: the default before 2026-11-17
+    for _f in ("--radial-filler", "--per-burst-pn", "--cubic-preamble", "--old-leakage", "--gate-pa-2400",
+               "--old-pa-mod-swing", "--old-pa-mod-depth", "--random-pa-mod-phase", "--bb60-passband",
+               "--raw-taps", "--full-transient", "--fleet-pa-mod-size", "--no-pa-mod-2400", "--rx-tail-fir",
+               "--zero-gap", "--pn-nyquist-half"):
+        ap.add_argument(_f, action="store_true", help=H)
     a = ap.parse_args(argv)
+    if (a.channel_per_burst or a.channel_fade) and not a.channel:
+        ap.error("--channel-per-burst / --channel-fade need --channel")
 
     prof, var = profile_from_log(a.radio, a.config, a.radial_filler,
-                                 continuous_pn=not a.per_burst_pn, rx_spur=a.rx_spur,
+                                 continuous_pn=not a.per_burst_pn,
+                                 rx_spur=(a.config.lstrip("g") in RX_SPUR_DEFAULT
+                                          if a.rx_spur is None else a.rx_spur),
                                  cubic_preamble=a.cubic_preamble,
                                  pa_clean=a.pa_clean, pa_mod=a.pa_mod,
                                  old_leakage=a.old_leakage,
@@ -2008,7 +2636,14 @@ def main(argv=None):
                                  fleet_pa_mod_size=a.fleet_pa_mod_size,
                                  pa_quintic=a.pa_quintic, pa_mod_shaped=a.pa_mod_shaped,
                                  pn_far=a.pn_far, leak_cal=a.leak_cal, pa_77=a.pa_77,
-                                 rx_tail_fir=a.rx_tail_fir, leak_phase=a.leak_phase)
+                                 rx_tail_fir=a.rx_tail_fir, leak_phase=a.leak_phase,
+                                 channel=a.channel, channel_per_burst=a.channel_per_burst,
+                                 channel_fade=a.channel_fade, iq_path_cubic=a.iq_path_cubic,
+                                 zero_gap=a.zero_gap, match_captures=a.match_captures,
+                                 pn_sample_rate=a.pn_sample_rate, pn_nyquist_half=a.pn_nyquist_half,
+                                 static_swing=a.static_swing, per_radio_iq_phase=a.per_radio_iq_phase,
+                                 iq_before_pa=a.iq_before_pa, iq_at_modulator=a.iq_at_modulator,
+                                 leak_before_pa=a.leak_before_pa)
     describe(prof, var)
     if a.dry_run:
         print("\n--dry-run: nothing written.")

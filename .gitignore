@@ -18,6 +18,8 @@ profile.json
 !fitted_blocks_*.npz
 # same reasoning for the OFDM reconstruction figure
 !wifi_recon_*.npz
+# the channel tap banks used by --channel (make_channel_bank.py needs Sionna)
+!data/channels/chan_*.npz
 *.bak
 *.bak_*
 .DS_Store
