@@ -33,6 +33,14 @@ The options add up: output from before an earlier date also needs every option d
 
 Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured.
 
+## 2026-12-06 (third update)
+
+The default output is unchanged.
+
+### Changed (no output changes)
+
+- Local absolute paths removed: the `fitted_on` note of `data/srrc_ripple_per_config.json` and six printed lines of `paper_figures.ipynb` now hold relative paths. The generator does not read the field. The notebook's setup cell now prints paths relative to the repository.
+
 ## 2026-12-06 (second update)
 
 The default output and the shipped data are unchanged. The radio identification table now uses synthetic bursts from a fit without the test runs.

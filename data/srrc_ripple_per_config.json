@@ -6,7 +6,7 @@
   "n_bins": 24,
   "fit_runs_per_radio": 5,
   "n_radios_pooled": 24,
-  "fitted_on": "C:\\Users\\vngu6249\\OneDrive - The University of Sydney (Staff)\\Documents\\Signal_Generation\\generalisation_work\\july_sessions.json",
+  "fitted_on": "<project>/generalisation_work/july_sessions.json",
   "_bb60_equalised": false,
   "_fit_rx": "tail",
   "configs": {
