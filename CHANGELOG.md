@@ -32,9 +32,37 @@ These options still work but are left out of `-h` and the option tables in `docs
 | `--old-pn-level` | 30ECB71's 89_433 phase-noise level with its failed run-60 fit in the mean, so every radio keeps its own level at 89_433 | 2026-12-06 (fifth update) |
 | `--radial-filler` | adds the unmodelled radial remainder; never the default | — |
 
-The options add up: output from before an earlier date also needs every option dated after it, for example `--gain-step-mod --zero-gap` for the 2026-11-15 output at 89_433, and `--old-pn-level --iq-after-pa --leak-after-pa` for the output from before the fourth update of 2026-12-06.
+The options add up: output from before an earlier date also needs every option dated after it, for example `--gain-step-mod --zero-gap` for the 2026-11-15 output at 89_433, and `--old-pn-level --iq-after-pa --leak-after-pa` for the output from before the fourth update of 2026-12-06. Runs made before the fourth update of 2026-12-06 with `--iq-at-modulator` or `--iq-before-pa` had the leak after the PA; add `--leak-after-pa` to reproduce them.
 
-Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured. From 2026-12-06 `--leak-before-pa` is accepted but does nothing: the leak enters the PA by default.
+Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured. From 2026-12-06 `--leak-before-pa` changes nothing on its own: the leak enters the PA by default. It still stops with `--leak-after-pa`, and where the PA is not the cubic.
+
+## 2026-12-06 (sixth update)
+
+Fixes from a code review of the fourth and fifth updates. At every stored regression case the transmitted and received IQ and the ground truth are unchanged. `profile.json` changes at gain 77 only, where it gains `iq_inverse_cal` and `leak_before_pa` (with `--per-radio-iq-phase`, `leak_before_pa` only).
+
+### Fixed
+
+- **A profile without placement keys**, built by hand as in `build_your_own_radio.ipynb` and `estimators.ipynb`, got the order from before the fourth update. It now gets the default: the IQ block at the modulator, inverse-calibrated where the PA bends, and the leak entering the PA. `iq_after_pa` and `leak_after_pa` in the profile give the earlier order. Both notebooks were rerun.
+  - Their printed values change slightly. In `estimators.ipynb` the IQ readings against the fitted model come closer to the injected values (the gain within 1.5 % in place of 6 %). The in-burst leak readings at −35 to −10 dBc injected are 0.3–1.9 dB lower, since the PA now acts on the leak.
+- **The run's own PA decides.** The calibration and the leak's cross terms followed the profile's `b` as `profile_from_log` built it, so a `b` set or drawn afterwards, for example at gain 77, got neither. They now follow the run's `b` and `b₅`. `profile_from_log` writes `iq_inverse_cal` and `leak_before_pa` wherever the PA is cubic.
+- **Inverse calibration where the PA bends too far.** At the worst image phase the applied ratio is `|α₀|/||P| − |Q||` times the stored one. This grows without bound near real `b` = −0.30 to −0.31, depending on the burst. Where `|P| − |Q|` is below `|α₀|/4`, that is real `b` between about −0.25 and −0.68, the stored values are now applied as given, with a warning, and `iq_mod_image_re` and `iq_mod_image_im` hold them. The shipped radios need at most 2.4.
+- `synth_run` stops on a profile that places the IQ block or the leak twice.
+- `analysis_scripts/continuous_pn_roundtrip.py` is pinned with `old_pn_level=True` as well, so its output is again that from before the fifth update, as the fourth update's entry states.
+
+### Documentation
+
+- `--leak-before-pa`: what it still does, under "Reproducing earlier versions" and in `docs/options.md`, which also gives `--leak-after-pa` for runs made before the fourth update with `--iq-at-modulator` or `--iq-before-pa`, and says the `--iq-before-pa` round trip was run with the leak after the PA.
+- `pn_level_rule` has type hints and states its units.
+
+### Tests
+
+- `tests/regression_hashes.json`: new `current` profile hashes for the four gain-77 cases. The previous ones are kept as `before_2026_12_06c`. A case's `records` names the profile keys an update added without an option; they are dropped where present when an earlier state is restored, so every earlier state is still restored bit for bit.
+- `tests/test_order_flags.py`:
+  - a profile without keys gives the default's output bit for bit;
+  - a `b` set, or drawn per run, after `profile_from_log` at 77_433 gets the calibration and the leak's cross terms;
+  - the calibration's largest gain in closed form, its limit, and the fallback in `synth_run`.
+  - `test_leak_place_b0_is_default` now skips on other numpy or scipy versions, as the regression tests do.
+- The fast tests (`-m "not slow"`) keep two hash cases, default 89_433 and 77_433, and leave the other subprocess runs to the full suite: every other hash case and earlier state, the command-line pair tests, the two-run datasets of `test_no_draw_moves` and the 89_2400 half of `test_outside_burst_unchanged`.
 
 ## 2026-12-06 (fifth update)
 

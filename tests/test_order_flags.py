@@ -24,9 +24,9 @@ Named inputs and expected outputs (EARLIER = --iq-after-pa --leak-after-pa; each
     the data portion reads the calibrated block as the block after the PA within 2(|b| + 2|b5|)(|<t^2>| + |rho|)|rho|
     (every neglected term carries the PA's bend times rho and either the burst's own <t^2> or rho); the uncalibrated
     block is more than 5 times that far off
-  5 profile keys: default iq_at_modulator, iq_inverse_cal, leak_before_pa where the PA bends (gain 89; gain 77 with
-    --pa-gain77), iq_at_modulator alone at b = 0; the opt-outs write their own keys; two IQ places or two leak places
-    stop; the CLI runs or stops the same way
+  5 profile keys: default iq_at_modulator, iq_inverse_cal, leak_before_pa wherever the PA is cubic (gain 77 too); the
+    opt-outs write their own keys; two IQ places or two leak places stop, in profile_from_log and in synth_run; the CLI
+    runs or stops the same way
   6 2 runs x 2 bursts at 89_433, 89_915, 89_2400, each arm: every ground-truth field equal to EARLIER's, the default
     adding iq_mod_image_re / _im (the calibrated ratio) on every run
   7 the transmitted bursts (add_cfo's input): bit-equal to EARLIER's from DATA_END + 200 on; the capture from
@@ -46,6 +46,14 @@ Named inputs and expected outputs (EARLIER = --iq-after-pa --leak-after-pa; each
     only. EARLIER's is add_iq_imbalance(lin(o) / rms_data(lin(o)))
  12 leak before the PA, 89_433, IQ 0, blocks off (ISI taps 0, ripple off) and on (the run's taps, the ripple FIR):
     tx_on - tx_off = H(D) / n, H the ISI then ripple, n = rms_data(H(PA output)), ell = tone / G0; rounding only
+ 13 a profile without placement keys (89_433's with the three default keys removed): tx, rx and ground truth equal to
+    the default's, bit for bit
+ 14 the run's own PA decides: 77_433 (b = 0) with b set to -0.19+0.08j after profile_from_log: _iq_inverse once per run
+    with that b, ground truth iq_mod_image_re / _im, one leak-term call per burst; with --iq-at-modulator
+    --leak-after-pa neither
+ 15 _iq_inverse's guard: the largest |rho_m| / |rho| over image phases is |alpha0| / (|P| - |Q|) (a 3600-phase grid,
+    relative 1e-6); None where that exceeds IQ_INVERSE_MAX_GAIN (b -0.30 on the SRRC burst), a value at the shipped
+    worst (30ECB66, 89_433, b -0.208); in synth_run a warning and the stored image as given, iq_mod_image = nu / mu
   (bit identity of EARLIER with the output before 2026-12-06: every case in regression_hashes.json)
     python -m pytest -q github_generator/tests/test_order_flags.py
 """
@@ -222,7 +230,7 @@ def test_profile_keys_and_stops():
         return {k for k in keys if prof.get(k)}
     full = {"iq_at_modulator", "iq_inverse_cal", "leak_before_pa"}
     assert on("30BF779", "89_433") == full
-    assert on("30BF779", "77_433") == {"iq_at_modulator"}                 # b = 0: the PA bends nothing
+    assert on("30BF779", "77_433") == full                 # b = 0: the keys are there, the run's PA bends nothing
     assert on("30BF779", "77_433", pa_77=True) == full
     assert on("30BF779", "89_433", **EARLIER) == set(EARLIER)
     assert on("30BF779", "89_433", iq_at_modulator=True) == {"iq_at_modulator", "leak_before_pa"}
@@ -238,8 +246,13 @@ def test_profile_keys_and_stops():
             _prof("30BF779", "77_433", **kw)
     with pytest.raises(SystemExit, match="two places"):
         _prof("30BF779", "89_433", leak_before_pa=True, leak_after_pa=True)
+    prof, var = _prof("30BF779", "89_433")
+    for extra, msg in (({"iq_after_pa": True}, "IQ block"), ({"leak_after_pa": True}, "two places")):
+        with pytest.raises(ValueError, match=msg):
+            _quiet(sd.synth_run, dict(prof, **extra), var, np.random.default_rng(3), {}, 1)
 
 
+@pytest.mark.slow                    # subprocess runs, a few seconds each
 def test_cli_pairs():
     env = dict(os.environ, MKL_NUM_THREADS="1")
     base = [sys.executable, str(G / "synth_dataset.py"), "--radio", "30BF779", "--runs", "1", "--dry-run"]
@@ -257,14 +270,22 @@ def test_cli_pairs():
         assert r.returncode != 0 and msg in (r.stdout + r.stderr), a
 
 
+@pytest.mark.slow                    # subprocess runs, a few seconds each
 def test_leak_place_b0_is_default(tmp_path):
     """At b = 0 (77_433) the leak's place changes nothing: --leak-before-pa and --leak-after-pa both give the stored
-    default hashes (profile.json less --leak-after-pa's own key)."""
+    default hashes (profile.json less --leak-after-pa's own key and the default's leak_before_pa)."""
+    if (np.__version__, scipy.__version__) != (tr.STORED["numpy"], tr.STORED["scipy"]):
+        pytest.skip(f"hashes recorded with numpy {tr.STORED['numpy']} / scipy {tr.STORED['scipy']}")
     c = tr.STORED["cases"]["default_77_433_3_bursts"]
+    tr._check_reads(c)
     assert tr.run_hashes([*c["args"], "--leak-before-pa"], tmp_path / "on") == c["current"]
-    assert tr.run_hashes([*c["args"], "--leak-after-pa"], tmp_path / "off", drop="leak_after_pa") == c["current"]
+    off = tr.run_hashes([*c["args"], "--leak-after-pa"], tmp_path / "off", drop="leak_after_pa")
+    on = tr.run_hashes([*c["args"]], tmp_path / "on2", records=["leak_before_pa"])
+    assert off == on and {k: off[k] for k in ("tx", "rx", "ground_truth")} == {
+        k: c["current"][k] for k in ("tx", "rx", "ground_truth")}
 
 
+@pytest.mark.slow                    # 12 two-run datasets
 @pytest.mark.parametrize("cfg", ["89_433", "89_915", "89_2400"])
 @pytest.mark.parametrize("arm", list(ARMS))
 def test_no_draw_moves(cfg, arm, tmp_path):
@@ -299,7 +320,7 @@ def _run(monkeypatch, prof, var, n=2, names=("add_cfo",), ret=()):
     return rec, rx, p
 
 
-@pytest.mark.parametrize("cfg", ["89_433", "89_2400"])
+@pytest.mark.parametrize("cfg", ["89_433", pytest.param("89_2400", marks=pytest.mark.slow)])
 @pytest.mark.parametrize("arm", list(ARMS))
 def test_outside_burst_unchanged(cfg, arm, monkeypatch):
     r0, _, _ = _run(monkeypatch, *_prof("30BF779", cfg, **EARLIER))
@@ -474,3 +495,58 @@ def test_leak_before_pa_in_chain(blocks, monkeypatch):
         d = s0 * g * (_A(u + lh, b, b5) - _A(u, b, b5) - _A(lh, b, b5))
         # tx_on - tx_off = lin(D) / n; rounding only
         np.testing.assert_allclose(t1 - t0, lin(d) / nn, rtol=0, atol=1e-13)
+
+
+DEFAULT_KEYS = ("iq_at_modulator", "iq_inverse_cal", "leak_before_pa")
+
+
+def test_keyless_profile_is_default():
+    """Item 13: a profile without placement keys gets the default placement."""
+    prof, var = _prof("30BF779", "89_433")
+    bare = {k: v for k, v in prof.items() if k not in DEFAULT_KEYS}
+    assert all(prof[k] is True for k in DEFAULT_KEYS)
+    out = [_quiet(sd.synth_run, pr, var, np.random.default_rng(3), {}, 2) for pr in (prof, bare)]
+    assert np.array_equal(out[0][0], out[1][0]) and np.array_equal(out[0][1], out[1][1])
+    assert out[0][2] == out[1][2] and "iq_mod_image_re" in out[1][2]
+
+
+@pytest.mark.parametrize("how", ["profile", "draw"])
+def test_run_b_decides(how, monkeypatch):
+    """Item 14: b set after profile_from_log at 77_433 (b = 0 there), in the profile or drawn per run with the profile's
+    b left at 0, gets the calibration and the leak terms with the run's b."""
+    def setup(**kw):
+        prof, var = _prof("30BF779", "77_433", **kw)
+        if how == "draw":
+            return prof, dict(var, pa_b_re={"kind": "gauss", "sd": 0.1})
+        return dict(prof, pa_b_re=B.real, pa_b_im=B.imag), var
+    r1, _, p = _run(monkeypatch, *setup(), names=("_iq_inverse", "_pa_leak_terms"), ret=("_iq_inverse",))
+    assert len(r1["_iq_inverse"]) == 1 and len(r1["_pa_leak_terms"]) == 2
+    (rho, _, b, _), rm = r1["_iq_inverse"][0]
+    assert b == complex(p["pa_b_re"], p["pa_b_im"]) == (B if how == "profile" else b) and b != 0
+    assert (p["iq_mod_image_re"], p["iq_mod_image_im"]) == (rm.real, rm.imag)
+    r0, _, p0 = _run(monkeypatch, *setup(iq_at_modulator=True, leak_after_pa=True),
+                     names=("_iq_inverse", "_pa_leak_terms"))
+    assert len(r0["_iq_inverse"]) == 0 and len(r0["_pa_leak_terms"]) == 0 and "iq_mod_image_re" not in p0
+
+
+def test_iq_inverse_guard():
+    """Item 15: the largest image gain in closed form, the limit, and synth_run's fallback."""
+    t = _burst()
+    w = t[DS:DE]
+    a2 = np.abs(w) ** 2
+
+    def moments(b):
+        return (np.mean(a2 * (1 + 2 * b * a2)), np.mean(w ** 4 * b), np.mean(a2 * (1 + b * a2)))
+    P, Q, a0 = moments(B)
+    rhos = 1e-3 * np.exp(1j * np.linspace(0, 2 * np.pi, 3600, endpoint=False))
+    worst = max(abs(sd._iq_inverse(r, t, B, 0j)) for r in rhos) / 1e-3
+    assert worst == pytest.approx(abs(a0) / (abs(P) - abs(Q)), rel=1e-6)
+    P, Q, a0 = moments(-0.30 + 0j)
+    assert abs(a0) / (abs(P) - abs(Q)) > sd.IQ_INVERSE_MAX_GAIN
+    assert sd._iq_inverse(1e-3, t, -0.30 + 0j, 0j) is None
+    assert sd._iq_inverse(1e-3, t, -0.2079 - 0.0062j, 0j) is not None
+    prof, var = _prof("30BF779", "89_433")
+    with pytest.warns(UserWarning, match="inverse IQ calibration"):
+        _, _, p = _quiet(sd.synth_run, dict(prof, pa_b_re=-0.30, pa_b_im=0.0), var, np.random.default_rng(3), {}, 1)
+    mu, nu = _mu_nu(sd.IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
+    assert complex(p["iq_mod_image_re"], p["iq_mod_image_im"]) == pytest.approx(nu / mu, abs=1e-15)

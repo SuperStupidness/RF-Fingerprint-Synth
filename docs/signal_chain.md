@@ -26,13 +26,14 @@ In the order the generator applies them. The signal is rescaled to unit power ov
 
 **Model.** `I′ = g_I·I`, `Q′ = g_Q·(I·sin φ + Q·cos φ)`, with `g_I = 10^(a/40)`, `g_Q = 10^(−a/40)`, then rescaled to the same power. `a` is `iq_amp_db` and `φ` is `iq_phase_deg`, both drawn per run from the fleet.
 
-The block is applied first, to the shaped burst, where the I/Q modulator sits: the LO's phases (blocks 3 and 4), the PA and the linear response all come after it, so the image goes through them as the signal does.
+The block is applied first, to the shaped burst, where the I/Q modulator sits: the LO's phases (blocks 3 and 4), the PA and the linear response all come after it, so the image goes through them as the signal does. A profile built by hand without placement keys gets this placement too.
 
-**Inverse calibration.** `a` and `φ` are measured on real captures at the output, as the image over the signal in a widely linear fit. Where the PA bends (gain 89, and gain 77 with `--pa-gain77`), the image put in at the modulator is set so that it reads as the stored values after the PA.
+**Inverse calibration.** `a` and `φ` are measured on real captures at the output, as the image over the signal in a widely linear fit. Where the run's PA bends (a cubic with `b` or `b₅` nonzero: gain 89, gain 77 with `--pa-gain77`, or a `b` set or drawn after the profile is built), the image put in at the modulator is set so that it reads as the stored values after the PA.
 
 - With `ρ` the stored image ratio and `t` the run's burst at unit power over the data portion, the applied ratio `ρ_m` solves `P·ρ_m + Q·conj(ρ_m) = ρ·conj(α₀)`, to first order in `ρ`.
 - `P = ⟨|t|²(1 + 2b|t|² + 3b₅|t|⁴)⟩`, `Q = ⟨t⁴(b + 2b₅|t|²)⟩`, `α₀ = ⟨|t|²(1 + b|t|² + b₅|t|⁴)⟩`. For the cubic, `P = 1 + 2b·m₄`, `Q = b·μ₄` and `α₀ = 1 + b·m₄`, with `m₄ = ⟨|t|⁴⟩` and `μ₄ = ⟨t⁴⟩`.
 - The ground truth keeps the stored values under `iq_amp_db` and `iq_phase_deg` and adds the applied ratio as `iq_mod_image_re` and `iq_mod_image_im`.
+- At the worst image phase `|ρ_m|/|ρ| = |α₀|/||P| − |Q||`. Where `|P| − |Q|` is below `|α₀|/4` (real `b` between about −0.25 and −0.68 on SRRC bursts; the shipped radios reach a ratio of at most 2.4), the stored values are applied as given, with a warning, and `iq_mod_image_re` and `iq_mod_image_im` hold them.
 - The image's passage through the LO phases and the linear blocks is not calibrated. On twins it moves the image's reading by a median of 2 % of its size at 433 MHz, 4 % at 915 MHz and 10–15 % at 2400 MHz (up to 31 %), where the burst transient turns the most.
 - Round trip on 24 radios × 10 runs × 50 bursts with fresh seeds, read with a widely linear fit against the block after the PA: the calibrated image reads as the stored values within three standard errors on 22, 18 and 15 radios at 89_433, 89_915 and 89_2400 and fails on none. The other 2, 6 and 9 are not resolved: there the PA's effect on the image is smaller than 10 runs resolve. A rerun at 89_2400 on new seeds gave 12 passes and 12 not resolved. Applied as given (`--iq-at-modulator`), the image reads off by the PA's first-order effect.
 
@@ -79,7 +80,7 @@ What the curves do to networks trained on twins at 89_2400 is in [`training_sets
 
 **Model.** `+ 10^(ℓ/20)·exp(j(θ + 2π·f_o·t))`, added before the carrier offset, so the tone sits `f_o` from it. `ℓ` (dBc) is per radio and drawn per run; `f_o` is a fleet constant per band (−0.54, −0.60, −1.19 Hz); `θ` is uniform per run.
 
-The leak enters the PA with the burst. Where the PA bends, its cross terms `D = s₀·g·(A(u + l) − A(u) − A(l))` are added to the burst, with `A` the PA of block 6, `u` the PA input at unit data power, `g` the PA's output rescale, and `l` the tone at the PA input, scaled by the DC gain of blocks 8, 9 and the normalisation. Where the burst is zero the PA adds nothing, so the null tail and the gap read the stored level.
+The leak enters the PA with the burst. Where the run's PA bends, its cross terms `D = s₀·g·(A(u + l) − A(u) − A(l))` are added to the burst, with `A` the PA of block 6, `u` the PA input at unit data power, `g` the PA's output rescale, and `l` the tone at the PA input, scaled by the DC gain of blocks 8, 9 and the normalisation. Where the burst is zero the PA adds nothing, so the null tail and the gap read the stored level.
 
 - In the burst the DC is then `1 + 2b` times the tone.
 - Where the gain-89 modulation is the gain step (89_915, 89_2400), the cross terms carry the step with the burst; the tone does not.

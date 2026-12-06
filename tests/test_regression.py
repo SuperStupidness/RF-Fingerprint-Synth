@@ -1,8 +1,9 @@
 """Regression: tiny fixed-seed runs of synth_dataset.py compared by md5 with regression_hashes.json.
 
 Per case: the default run matches "current", and "before_<date>" is restored by every opt-out dated on or after that
-date (profile.json then also holds each opt-out's own key, which is dropped before comparing). "changes" names, per
-date, the parts that differ between that state and the next later one."""
+date (profile.json then also holds each opt-out's own key, which is dropped before comparing). "records" names profile
+keys that an update dated on or after that date added without a flag; they are dropped too, where present. "changes"
+names, per date, the parts that differ between that state and the next later one."""
 import hashlib
 import json
 import os
@@ -26,12 +27,15 @@ def _same_versions():
                     f"this is numpy {np.__version__} / scipy {scipy.__version__}")
 
 
-def _json_md5(path, drop=()):
+def _json_md5(path, drop=(), records=()):
     """md5 of the JSON content (sorted keys, compact), so line endings do not matter; `drop`: profile
-    keys (one name or several) that must be present and true, removed first."""
+    keys (one name or several) that must be present and true, removed first; `records`: profile keys removed where
+    present (true where present)."""
     d = json.loads(Path(path).read_text())
     for k in ([drop] if isinstance(drop, str) else drop):
         assert d["profile"].pop(k) is True, k
+    for k in records:
+        assert d["profile"].pop(k, True) is True, k
     return hashlib.md5(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
 
@@ -41,7 +45,7 @@ def _check_reads(c):
         assert got == want, f"hashes recorded with {f} md5 {want}; it is now {got}"
 
 
-def run_hashes(args, out, drop=()):
+def run_hashes(args, out, drop=(), records=()):
     """md5 of the one run's tx and rx sigmf-data, profile.json and ground_truth.json."""
     env = dict(os.environ, **STORED["env"])
     r = subprocess.run([sys.executable, str(G / "synth_dataset.py"), *STORED["common_args"], *args, "--out", str(out)],
@@ -51,7 +55,7 @@ def run_hashes(args, out, drop=()):
     v = cfg / "run_001" / "valid"
     return {"tx": hashlib.md5(next(v.glob("4qam_srrc_syn_tx_*.sigmf-data")).read_bytes()).hexdigest(),
             "rx": hashlib.md5(next(v.glob("capture_*_combined.sigmf-data")).read_bytes()).hexdigest(),
-            "profile": _json_md5(cfg / "profile.json", drop),
+            "profile": _json_md5(cfg / "profile.json", drop, records),
             "ground_truth": _json_md5(cfg / "ground_truth.json")}
 
 
@@ -64,18 +68,26 @@ def _state(c, date):
     return c["before_" + date.replace("-", "_")]
 
 
-@pytest.mark.parametrize("name", [n for n, c in CASES.items() if "current" in c])
+# one gain-89 and one gain-77 case in the fast set; every case and every earlier state with -m slow (about 1.5 s a run)
+FAST = ("default_3_bursts", "default_77_433_3_bursts")
+
+
+@pytest.mark.parametrize("name", [n if n in FAST else pytest.param(n, marks=pytest.mark.slow)
+                                  for n, c in CASES.items() if "current" in c])
 def test_default_output(name, tmp_path):
     _check_reads(CASES[name])
     assert run_hashes(CASES[name]["args"], tmp_path) == CASES[name]["current"]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,date", [(n, d) for n, c in CASES.items() for d in _dates(c)])
 def test_opt_outs_restore_earlier_output(name, date, tmp_path):
     c = CASES[name]
     _check_reads(c)
     oo = [(flag, key) for d, flag, key in c["opt_outs"] if d >= date]
-    assert run_hashes([*c["args"], *(f for f, _ in oo)], tmp_path, drop=[k for _, k in oo]) == _state(c, date)
+    rec = [key for d, key in c.get("records", []) if d >= date]
+    assert run_hashes([*c["args"], *(f for f, _ in oo)], tmp_path, drop=[k for _, k in oo],
+                      records=rec) == _state(c, date)
 
 
 @pytest.mark.parametrize("name", [n for n, c in CASES.items() if _dates(c)])

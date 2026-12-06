@@ -1,5 +1,5 @@
 {
- "what": "md5 of the tx and rx sigmf-data, and of the JSON content (sorted keys, compact) of profile.json and ground_truth.json, of tiny fixed-seed runs of synth_dataset.py (test_regression.py). The sigmf-meta files carry the run's timestamp and are not compared. opt_outs = [date, flag, the profile key it writes]; before_<date> is restored by every opt-out dated on or after that date, and is the output from before that date with the data files now in data/; 'reads' names a data file a case depends on, by md5. Change a value only together with a CHANGELOG line that says why. changes = per date, the parts that differ between before_<date> and the next later state.",
+ "what": "md5 of the tx and rx sigmf-data, and of the JSON content (sorted keys, compact) of profile.json and ground_truth.json, of tiny fixed-seed runs of synth_dataset.py (test_regression.py). The sigmf-meta files carry the run's timestamp and are not compared. opt_outs = [date, flag, the profile key it writes]; records = [date, a profile key that update added without a flag], removed where present when an earlier state is restored; before_<date> is restored by every opt-out dated on or after that date, and is the output from before that date with the data files now in data/; 'reads' names a data file a case depends on, by md5. Change a value only together with a CHANGELOG line that says why. changes = per date, the parts that differ between before_<date> and the next later state.",
  "numpy": "2.1.3",
  "scipy": "1.15.3",
  "env": {
@@ -438,12 +438,25 @@
      "old_pn_level"
     ]
    ],
+   "records": [
+    [
+     "2026-12-06c",
+     "iq_inverse_cal"
+    ],
+    [
+     "2026-12-06c",
+     "leak_before_pa"
+    ]
+   ],
    "changes": {
     "2026-12-06": [
      "profile",
      "rx"
     ],
-    "2026-12-06b": []
+    "2026-12-06b": [],
+    "2026-12-06c": [
+     "profile"
+    ]
    },
    "before_2026_12_06": {
     "tx": "a3e98fa818bbc648dfb03782296de71a",
@@ -457,10 +470,16 @@
     "profile": "3b342aa9b3e6316e0ebb3db63f775b78",
     "ground_truth": "69bdf7d05d6ab8aa443cd74b4af79bf0"
    },
-   "current": {
+   "before_2026_12_06c": {
     "tx": "a3e98fa818bbc648dfb03782296de71a",
     "rx": "6f487f4c77b84b333136fbf01b1ba199",
     "profile": "3b342aa9b3e6316e0ebb3db63f775b78",
+    "ground_truth": "69bdf7d05d6ab8aa443cd74b4af79bf0"
+   },
+   "current": {
+    "tx": "a3e98fa818bbc648dfb03782296de71a",
+    "rx": "6f487f4c77b84b333136fbf01b1ba199",
+    "profile": "241fe27f93b9b6ad64cac59d7d4aed4b",
     "ground_truth": "69bdf7d05d6ab8aa443cd74b4af79bf0"
    }
   },
@@ -489,12 +508,25 @@
      "old_pn_level"
     ]
    ],
+   "records": [
+    [
+     "2026-12-06c",
+     "iq_inverse_cal"
+    ],
+    [
+     "2026-12-06c",
+     "leak_before_pa"
+    ]
+   ],
    "changes": {
     "2026-12-06": [
      "profile",
      "rx"
     ],
-    "2026-12-06b": []
+    "2026-12-06b": [],
+    "2026-12-06c": [
+     "profile"
+    ]
    },
    "before_2026_12_06": {
     "tx": "f12ebd25e510a1b0ac6693c5f40f8e74",
@@ -508,10 +540,16 @@
     "profile": "dddb10dff1a071a9d0f8334dcd66b051",
     "ground_truth": "85d1dadbc371929b05e0bfc1f786720b"
    },
-   "current": {
+   "before_2026_12_06c": {
     "tx": "f12ebd25e510a1b0ac6693c5f40f8e74",
     "rx": "4bd50e632f97119669088f7bbbed40ab",
     "profile": "dddb10dff1a071a9d0f8334dcd66b051",
+    "ground_truth": "85d1dadbc371929b05e0bfc1f786720b"
+   },
+   "current": {
+    "tx": "f12ebd25e510a1b0ac6693c5f40f8e74",
+    "rx": "4bd50e632f97119669088f7bbbed40ab",
+    "profile": "532b2c7deaa034168f689634d3da0c3d",
     "ground_truth": "85d1dadbc371929b05e0bfc1f786720b"
    }
   },
@@ -539,9 +577,18 @@
      "old_pn_level"
     ]
    ],
+   "records": [
+    [
+     "2026-12-06c",
+     "leak_before_pa"
+    ]
+   ],
    "changes": {
     "2026-12-06": [],
-    "2026-12-06b": []
+    "2026-12-06b": [],
+    "2026-12-06c": [
+     "profile"
+    ]
    },
    "before_2026_12_06": {
     "tx": "a3e98fa818bbc648dfb03782296de71a",
@@ -555,10 +602,16 @@
     "profile": "866825db792fc699fc61591001d2181a",
     "ground_truth": "15c1636071a33b083b37d28a349dca7d"
    },
-   "current": {
+   "before_2026_12_06c": {
     "tx": "a3e98fa818bbc648dfb03782296de71a",
     "rx": "316af5ea8291b2c64a6f1dba63d08c1f",
     "profile": "866825db792fc699fc61591001d2181a",
+    "ground_truth": "15c1636071a33b083b37d28a349dca7d"
+   },
+   "current": {
+    "tx": "a3e98fa818bbc648dfb03782296de71a",
+    "rx": "316af5ea8291b2c64a6f1dba63d08c1f",
+    "profile": "8dcda7f70e2cf6810ae3dccc1e0b1ddc",
     "ground_truth": "15c1636071a33b083b37d28a349dca7d"
    }
   },
@@ -691,12 +744,25 @@
      "old_pn_level"
     ]
    ],
+   "records": [
+    [
+     "2026-12-06c",
+     "iq_inverse_cal"
+    ],
+    [
+     "2026-12-06c",
+     "leak_before_pa"
+    ]
+   ],
    "changes": {
     "2026-12-06": [
      "profile",
      "rx"
     ],
-    "2026-12-06b": []
+    "2026-12-06b": [],
+    "2026-12-06c": [
+     "profile"
+    ]
    },
    "before_2026_12_06": {
     "tx": "a3e98fa818bbc648dfb03782296de71a",
@@ -710,10 +776,16 @@
     "profile": "963cddc56e5f9892a1b635e732cafc4d",
     "ground_truth": "48963781fc3d9de3d98b3dff7954f10f"
    },
-   "current": {
+   "before_2026_12_06c": {
     "tx": "a3e98fa818bbc648dfb03782296de71a",
     "rx": "e32323debffb79d405d763f027af5c5f",
     "profile": "963cddc56e5f9892a1b635e732cafc4d",
+    "ground_truth": "48963781fc3d9de3d98b3dff7954f10f"
+   },
+   "current": {
+    "tx": "a3e98fa818bbc648dfb03782296de71a",
+    "rx": "e32323debffb79d405d763f027af5c5f",
+    "profile": "810e0d0f4a001e3d55076e025d5fe943",
     "ground_truth": "48963781fc3d9de3d98b3dff7954f10f"
    }
   }

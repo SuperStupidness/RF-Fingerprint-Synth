@@ -143,6 +143,7 @@ def test_rotation_closed_form(first):
     np.testing.assert_allclose(be / al, r0 if first else r0 * np.exp(-2j * np.radians(10.0)), rtol=0, atol=1e-12)
 
 
+@pytest.mark.slow                    # subprocess runs, a few seconds each
 def test_cli_pairs(tmp_path):
     env = dict(os.environ, MKL_NUM_THREADS="1")
     base = [sys.executable, str(G / "synth_dataset.py"), "--radio", "30BF779", "--runs", "1", "--dry-run"]
