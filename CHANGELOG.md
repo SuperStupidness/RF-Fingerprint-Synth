@@ -36,6 +36,32 @@ The options add up: output from before an earlier date also needs every option d
 
 Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured. From 2026-12-06 `--leak-before-pa` changes nothing on its own: the leak enters the PA by default. It still stops with `--leak-after-pa`, and where the PA is not the cubic.
 
+From Python, `profile_from_log(..., rx_spur=False)` gives the output from before the eighth update of 2026-12-06 at 433 and 2400 MHz, where the receiver spur is now on by default.
+
+## 2026-12-06 (eighth update)
+
+Second part of the changes from the new-user review, decided by the user point by point. The command line's generated samples are unchanged: every stored regression case passes as stored. From Python, `profile_from_log` now adds the receiver spur where the command line does.
+
+### Changed
+
+- **The receiver spur from Python.** `profile_from_log`'s `rx_spur` defaults to `None`: the spur is added at 433 and 2400 MHz (`RX_SPUR_DEFAULT`), as on the command line since 2026-11-18. Python and the command line gave different captures for one radio, config and seed. `rx_spur=False` gives the earlier Python output bit for bit. `analysis_scripts/continuous_pn_roundtrip.py`, a phase-noise round trip, passes `rx_spur=False` and its output is unchanged. `getting_started.ipynb` follows the new default and was rerun.
+- **A relative output path is taken from the working folder:** `--out`, the default folder when `--out` is not given, and `generate(out=...)` from Python. It used to be taken from the folder of `synth_dataset.py`. The data files are still read from beside the script.
+- **One set per output folder.** `generate` stops, before writing anything, when `<out>/<config>` already holds a `profile.json` or a `run_NNN` folder: a second radio, or the same radio again, would put its run files beside the first set's and overwrite its `profile.json` and `ground_truth.json`. The message names the folder, the radio already there and a folder to use instead. A rerun into the same folder now stops for Python callers too. `generate(..., write_data=False)`, which replays the draws of an existing set, works as before.
+- **A normal run prints a short summary:** the radio, config, carrier, runs, bursts and seed, the options given, the lines `profile_from_log` prints other than its CFO note (the `--match-captures` expansion and any fallback notice), progress at run 1, every tenth run and the last with the size of a run to 0.1 MB, and the folder written. `--dry-run` prints what it printed before, byte for byte.
+- **`-h`** lists the basics, the variation options, the optional blocks and `--match-captures`, each with a one-line text: 64 lines at 80 columns, against 128. `--help-advanced` lists every option with its full text, the twelve other closer-match options included (`--pa-quintic`, `--per-radio-iq-phase`, `--iq-at-modulator`, `--iq-before-pa`, `--pa-gain77`, `--pn-sample-rate`, `--pn-far`, `--leak-tail-cal`, `--leak-phase`, `--pa-mod-full`, `--pa-mod-shaped`, `--static-swing`). Every option still works and `docs/options.md` still describes each.
+
+### Documentation
+
+- README: the classifier's Setup, Limits and "Reproduce the table" moved to `classifier_repro/README.md`, where Limits is titled "Limits of this comparison"; the README keeps the table, its reading and a link. Known limitations keeps three points (cabled captures and `--channel`, fitting a new radio, one capture session); the other nine moved to `docs/signal_chain.md`, "Known gaps in detail".
+- README, "Output layout": `pn_tangential_deg` in `ground_truth.json` is a diagnostic and is not injected; where a relative `--out` goes, and one folder per radio.
+- `rx_spur.py`'s docstring and the comment beside `RX_SPUR_DEFAULT` state the new Python default.
+- `figures/signal_chain.png`, the paper's chain figure, is redrawn in the default block order of 2026-12-06. No README or docs page shows it.
+
+### Tests
+
+- `tests/test_cli_output.py`: a relative `--out` from another working folder and `generate(out=...)`; a second radio, the same radio again and a folder with a run folder only stop without touching the first set; `write_data=False` on an existing set; the run summary, with and without `--match-captures`; `--dry-run`'s table; `-h` and `--help-advanced`.
+- `tests/test_rx_spur_default.py`: `rx_spur=False` reproduces the earlier Python default at 77_433, 89_433, 89_2400 and 77_915 (md5 of profile, transmitted and received IQ and ground truth); the default follows `RX_SPUR_DEFAULT` at all six configs; a round trip through `rx_spur.estimate_rx_spur` on 200 bursts at 77_433 and 77_2400 reads the injected spur within 3 standard errors, and none with `rx_spur=False`.
+
 ## 2026-12-06 (seventh update)
 
 Fixes from a review of the repository as a new user meets it. No generated sample changes: every stored regression case is unchanged. Printed text, messages and help change.

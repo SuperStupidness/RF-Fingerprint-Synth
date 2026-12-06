@@ -312,7 +312,17 @@ Each parameter in the variation spec has a `kind`:
 
 ## Known gaps in detail
 
-The [README](../README.md#known-limitations) lists every known limitation. These two have measurements behind them.
+The [README](../README.md#known-limitations) lists three limitations of the profiles. The other known gaps are below; the first two have their measurements in the sections after the list.
+
+- **Bursts are slightly too clean.** Measured with the gain-step model, before 2026-11-17, the burst-to-burst deviation is 0.5–1 dB below real at gain 77 and 1–2.5 dB at gain 89; this still holds at 89_915 and 89_2400. At 89_433 the 2026-11-17 default matches real within 0.1 dB.
+- **The 89_433 cubic reads low** by 0.0027–0.0029, about half a radio sd, depending on how it is measured.
+- **In-burst frequency pull is not modelled.** While transmitting data, real radios sit about 7 ppb below their long-term frequency.
+- **Phase noise above ~200 kHz** is below the thermal noise at 2400 MHz and on some 89_433 radios, so there the curve is set by the total in-burst variance and a no-rise constraint. The top knot is weakly set: refitting the 89_433 curves without the test runs moves the 500 kHz knot by a median of 3.4 dB, against 0.1 dB from 1.5 Hz to 51 kHz. Above 500 kHz the curve carries nothing; `--pn-far` adds the measured level at 2400 MHz.
+- **The leakage phase is random per run by default.** On real captures it is a fixed value per radio; `--leak-phase` sets it at 433 and 2400 MHz. 915 MHz has no measured angles yet and stays uniform.
+- **A few profiles carry wideband tangential noise that is not LO phase noise** (30BF7C1/89_433, and milder 30ECB71/89_915); one curve reproduces 0.82–0.90× of it.
+- **ISI is three fixed taps**, so amplitude states are slightly sharper than on real hardware.
+- **Two-state leakage at gain 89** is fitted as a mixture; its mechanism is unresolved.
+- **`clock_phase_mean_samp`** in the log is a wrapping artifact.
 
 ### Bursts are slightly too clean
 

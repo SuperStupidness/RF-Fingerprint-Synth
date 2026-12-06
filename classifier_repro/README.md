@@ -1,6 +1,27 @@
 # Reproduce the radio identification table
 
-This folder reproduces the table "Radio identification with synthetic training data" in the main [README](../README.md#radio-identification-with-synthetic-training-data). The setup and the limits of the test are described there.
+This folder reproduces the table "Radio identification with synthetic training data" in the main [README](../README.md#radio-identification-with-synthetic-training-data). The setup and the limits of the test are below.
+
+## Setup
+
+- **Real data.** One recording session, 100 runs of 50 bursts per radio. Runs 1–10 and 21–90 are for training and runs 91–100 for testing.
+- **Synthetic data.** 100 runs of 50 bursts per radio from this generator, with each radio's own measured values and run-to-run spreads (`--per-radio-nuisance --match-captures`), generated before 2026-12-06 with the earlier block order (`--iq-after-pa --leak-after-pa`). Blocks that the generator models as common to the fleet stay common. The burst sets were cut with the measurement repository's dataset builder, which generates each run as 762 bursts and keeps 50 evenly spread bursts, as the real sets were sampled. 80 of the 100 runs are used for training, as for the real data. The per-radio and fleet values behind this set were refitted on the training runs only, runs 1–10 and 21–90; Limits of this comparison lists what still rests on the whole session. That fit is a separate data folder, `heldout_data_89_433.zip` in the release; the generator reads it when the environment variable `SG_DATA_DIR` points to the unpacked folder.
+- **Real + synthetic.** Each training batch holds equal numbers of real and synthetic runs per radio.
+- **Network.** A ResNet-18-style 1-D encoder that turns a burst into a vector of 128 numbers, trained for 4000 steps with the same settings in every row. The last checkpoint is used.
+- **Inputs.** Raw IQ is the burst as received, with its carrier frequency offset. The residual is the burst with the carrier frequency offset removed and the fitted transmitted burst subtracted.
+- **Enrolment and scoring.** In every row, each radio is enrolled with its real runs 21–30: the mean vector over those runs is its reference. A test run of 50 bursts is assigned to the closest reference. The 12-radio column scores the same networks on a fixed subset of 12 radios.
+
+## Limits of this comparison
+
+- One configuration, one recording session and two training seeds. The test runs come from the same session as the training runs.
+- The synthetic set was built from a fit without the test runs: every per-radio and fleet value the synthetic radios read at this configuration comes from runs 1–10 and 21–90. Four things still rest on the whole session:
+  - the two receive filters and the level of the post-filter floor, which belong to the receiver and are the same for every radio;
+  - the choices of model: the I/Q-path product for the gain-89 modulation, the quintic order of the PA, and the list of options behind `--match-captures`;
+  - one correction of the 89_433 phase-noise curves, which was measured on synthetic bursts built from the whole-session fit;
+  - the leakage angle of one radio, 30EAE3E, where the refit's estimator differs from the shipped value by 1.6° on the same runs.
+- An earlier version of this table used the generator fitted on the whole session: 76 % for synthetic only and 80 % for real + synthetic (24 radios). Its files are in the [classifier-repro-v1 release](https://github.com/SuperStupidness/RF-Fingerprint-Synth/releases/tag/classifier-repro-v1). Against the data shipped at the time, three changes at 89_433 that follow from the change of runs are worth naming: every radio's phase-noise level is the fleet mean (the shipped data give it too since one failed fit was left out on 2026-12-06), the top of the phase-noise curves moved (500 kHz by a median of 3.4 dB), and the leakage tail calibration gain is −0.11 dB in place of −0.01 dB. The two versions of the table differ by about as much as two seeds do.
+
+## Reproduce the table
 
 ```bash
 pip install -r classifier_repro/requirements.txt

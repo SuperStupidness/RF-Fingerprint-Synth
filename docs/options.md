@@ -1,6 +1,6 @@
 # Command-line options
 
-`python synth_dataset.py -h` lists the same groups. Block numbers refer to [`signal_chain.md`](signal_chain.md).
+`python synth_dataset.py -h` lists the basics, the variation options, the optional blocks and `--match-captures`; `python synth_dataset.py --help-advanced` lists every option below. Block numbers refer to [`signal_chain.md`](signal_chain.md).
 
 ```bash
 # preview the profile and variation spec
@@ -10,9 +10,9 @@ python synth_dataset.py --radio 30BF7B6 --config 77_433 --dry-run
 python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 2 --bursts 6 --out ./out
 ```
 
-`--config` is `<gain>_<band MHz>`: gain 77 or 89, band 433, 915 or 2400. `--dry-run` prints the profile and variation spec and writes nothing. `--list-radios` lists the radios and the configs each has, then exits; other options are ignored. With no options at all the script prints its usage and the quick start, and writes nothing.
+`--config` is `<gain>_<band MHz>`: gain 77 or 89, band 433, 915 or 2400. `--dry-run` prints the profile and variation spec and writes nothing; a normal run prints a short summary. `--list-radios` lists the radios and the configs each has, then exits; other options are ignored. With no options at all the script prints its usage and the quick start, and writes nothing.
 
-One `--seed` gives every radio the same phases, sampling offset, IQ imbalance and SNR, so give each radio of a set its own seed. A relative `--out` is taken from the folder of `synth_dataset.py`; the runs, `profile.json` and `ground_truth.json` go in `<out>/<config>/`.
+One `--seed` gives every radio the same phases, sampling offset, IQ imbalance and SNR, so give each radio of a set its own seed. A relative `--out` is taken from the folder the command is run from; the runs, `profile.json` and `ground_truth.json` go in `<out>/<config>/`. A folder that already holds a set (a `profile.json` or a `run_NNN` folder) stops the run before anything is written, so give each radio its own, for example `--out ./out/30BF779`.
 
 ## Variation
 

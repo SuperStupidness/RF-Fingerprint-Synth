@@ -22,8 +22,10 @@ Run:  python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 50
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools as _ft
 import hashlib
+import io
 import json
 import os
 import re
@@ -533,11 +535,10 @@ def shift_pn_curve(curve, db, lo=200.0, hi=3200.0):
 # The BB60's phase modulation every 1168 samples (4280.82 Hz) plus its 2nd
 # harmonic, phase fixed to the capture start (rx_spur.py). The fits used
 # captures with it removed. The spur is added back, one fleet level and phase
-# per config, before the receive filter; it uses no random numbers. The command
-# line adds it by default at the configs in RX_SPUR_DEFAULT (2026-11-18); --rx-spur
-# adds it at any config, --no-rx-spur leaves it out. The Python keyword rx_spur of
-# profile_from_log keeps its default False, so scripts that compare against
-# despurred real captures are unchanged; the dataset builder passes True.
+# per config, before the receive filter; it uses no random numbers. It is added by
+# default at the configs in RX_SPUR_DEFAULT: on the command line since 2026-11-18,
+# and from Python (profile_from_log's rx_spur=None) since 2026-12-06. --rx-spur /
+# rx_spur=True add it at any config, --no-rx-spur / rx_spur=False leave it out.
 RX_SPUR_FORMAT = 1
 RX_SPUR_DEFAULT = ("77_433", "89_433", "77_2400", "89_2400")
 
@@ -869,7 +870,7 @@ def _radio_configs() -> dict[str, list[str]]:
 
 def profile_from_log(radio, config="77_433", radial_filler=False,
                      pa_gain_min=PA_GAIN_MIN,
-                     pn_level_mode="auto", continuous_pn=True, rx_spur=False,
+                     pn_level_mode="auto", continuous_pn=True, rx_spur=None,
                      cubic_preamble=False, pa_clean=True, pa_mod=True,
                      old_leakage=False, fingerprint_only=True,
                      pa_gate_2400=False, snr_drop_db=None, full_transient=False,
@@ -889,9 +890,12 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     (ISI, PA, transient, phase noise) from the data files. fingerprint_only
     (default): only device-fixed impairments stay per radio, the rest are
     drawn from the fleet (_fleet_nuisance). The other flags select earlier
-    models; see the CLI help."""
+    models; see the CLI help. rx_spur None (default): the receiver spur at the configs in RX_SPUR_DEFAULT, as on
+    the command line; False gives the Python output from before 2026-12-06 there."""
     cfg_dir = config.lstrip("g")
     cfg_key = f"g{cfg_dir}"
+    if rx_spur is None:
+        rx_spur = cfg_dir in RX_SPUR_DEFAULT
     if match_captures:              # this config's closest-match opt-ins, on top of any given explicitly
         _mc = MATCH_CAPTURES.get(cfg_dir, ())
         assert set(_mc) <= set(MATCH_FLAGS), _mc
@@ -2379,17 +2383,29 @@ def generate(prof, var, n_runs, n_bursts, out, seed=0, verbose=True,
     rng = np.random.default_rng(seed)
     stamp = datetime.now(timezone.utc)
     root = Path(out)
-    if not root.is_absolute():
-        root = BASE / root
+    if not root.is_absolute():                    # the working folder, as for any command-line path
+        root = Path.cwd() / root
     root = root / prof["config"]
+    # one set per folder: a second set (another radio, or the same one again) would put its run files beside the
+    # first's and overwrite profile.json and ground_truth.json. write_data=False replays an existing set.
+    if write_data and ((root / "profile.json").exists() or any(root.glob("run_[0-9][0-9][0-9]"))):
+        try:
+            _old = json.loads((root / "profile.json").read_text())
+            _held = f"a set of {_old['profile'].get('radio', '?')} (seed {_old.get('seed', '?')})"
+        except (OSError, ValueError, KeyError):
+            _held = "run folders of an earlier set"
+        _new = prof.get("radio", "this radio")
+        raise SystemExit(f"{root} already holds {_held}; writing {_new} there would mix two sets. Choose another "
+                         f"output folder, for example --out {Path(out) / str(_new)} (out= in Python), or remove "
+                         f"{root} first.")
     state, truth = {}, []
     for r in range(n_runs):
         tx, rx, p = synth_run(prof, var, rng, state, n_bursts)
         if write_data:
             write_run(root, r + 1, tx, rx, prof, stamp)
         truth.append(dict(run=r + 1, **truth_fields(p)))
-        if verbose and ((r + 1) % 10 == 0 or r == 0):
-            print(f"  run {r + 1}/{n_runs}  ({rx.nbytes / 2**20:.0f} MB)")
+        if verbose and ((r + 1) % 10 == 0 or r == 0 or r + 1 == n_runs):
+            print(f"  run {r + 1}/{n_runs}  ({rx.nbytes / 2**20:.1f} MB)")
     root.mkdir(parents=True, exist_ok=True)
     (root / "profile.json").write_text(
         json.dumps({"profile": prof, "variation": var, "seed": seed}, indent=2))
@@ -2597,10 +2613,22 @@ def describe(prof, var):
 
 
 def main(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
     ap = argparse.ArgumentParser(
         description="Generate a multi-run synthetic capture set from a measured "
-                    "device profile plus a run-to-run variation spec.")
+                    "device profile plus a run-to-run variation spec.",
+        epilog="First run? Only the basics are needed; the defaults give fingerprint-only variation. "
+               "--help-advanced lists every option; docs/options.md describes each.")
     H = argparse.SUPPRESS
+    adv = "--help-advanced" in args
+
+    def A(text):                     # help of the twelve closer-match options: shown by --help-advanced only
+        return text if adv else H
+
+    def S(short, text):              # -h shows the one-line text, --help-advanced the full one
+        return text if adv else short
+    ap.add_argument("--help-advanced", action="store_true",
+                    help="show every option, the closer-match options one by one included, and exit")
     g = ap.add_argument_group("basics")
     g.add_argument("--radio", default="30BF7B6",
                    help="serial of a measured radio (default 30BF7B6); --list-radios lists them")
@@ -2611,9 +2639,9 @@ def main(argv=None):
                    help="seed of the random draws (default 0). One seed gives every radio the same phases, sampling "
                         "offset, IQ imbalance and SNR, so give each radio of a set its own seed")
     g.add_argument("--out", default=None,
-                   help="output folder; the runs, profile.json and ground_truth.json go in <out>/<config>/. A "
-                        "relative path is taken from the folder of synth_dataset.py (default "
-                        "New_captures/4QAM_<radio>syn_sweep_<UTC date>_<time>_syn)")
+                   help="output folder; the runs, profile.json and ground_truth.json go in <out>/<config>/, which "
+                        "must not hold a set already. A relative path is taken from the folder the command is run "
+                        "from (default New_captures/4QAM_<radio>syn_sweep_<UTC date>_<time>_syn)")
     g.add_argument("--dry-run", action="store_true",
                    help="print the profile and variation spec, write nothing")
     g.add_argument("--list-radios", action="store_true",
@@ -2621,96 +2649,106 @@ def main(argv=None):
 
     g = ap.add_argument_group("variation (what is per radio, what comes from the fleet)")
     g.add_argument("--per-radio-nuisance", action="store_true",
-                   help="every impairment at this radio's own measured spread in place of the fleet's (ISI shift, "
+                   help=S("every impairment at this radio's own measured spread in place of the fleet's",
+                     "every impairment at this radio's own measured spread in place of the fleet's (ISI shift, "
                         "IQ imbalance, receiver DC, SNR, carrier-offset spread), with the radio's own phase-noise "
                         "curve and burst-transient level. Default (fingerprint-only): those drawn from the fleet, SNR "
-                        "extended lower, CFO spread widened by the drift measured over a session")
+                        "extended lower, CFO spread widened by the drift measured over a session"))
     g.add_argument("--per-radio-pn", action="store_const", const=True, default=None,
-                   help="this radio's own phase-noise curve. Default: the fleet's median curve for the config, "
+                   help=S("this radio's own phase-noise curve in place of the fleet's median",
+                     "this radio's own phase-noise curve. Default: the fleet's median curve for the config, "
                         "except at 89_2400 for the five radios with fast phase noise (pn_curves.json "
-                        "'own_curve_default'), which keep their own")
+                        "'own_curve_default'), which keep their own"))
     g.add_argument("--per-radio-transient", action="store_true",
-                   help="this radio's own burst transient level, fixed. Default: drawn per run from the fleet's "
-                        "levels, since the real level does not follow the radio between capture sessions")
+                   help=S("this radio's own burst-transient level in place of a fleet draw",
+                     "this radio's own burst transient level, fixed. Default: drawn per run from the fleet's "
+                        "levels, since the real level does not follow the radio between capture sessions"))
     g.add_argument("--snr-drop-db", type=float, default=None,
-                   help=f"fingerprint-only: how far below the fleet's p10 SNR the "
-                        f"per-run draw reaches (default {FP_SNR_DROP_DB:g} dB)")
+                   help=S(f"how far below the fleet's 10th-percentile SNR the draws reach (default {FP_SNR_DROP_DB:g} dB)",
+                     f"fingerprint-only: how far below the fleet's p10 SNR the "
+                        f"per-run draw reaches (default {FP_SNR_DROP_DB:g} dB)"))
 
     g = ap.add_argument_group("optional blocks")
     g.add_argument("--no-gain89-mod", dest="pa_mod", action="store_false", default=True,
-                   help="leave out the gain-89 burst-to-burst modulation (formerly 'PA modulation'; "
+                   help=S("leave out the gain-89 burst-to-burst modulation",
+                     "leave out the gain-89 burst-to-burst modulation (formerly 'PA modulation'; "
                         "-2.15 / -2.39 / -4.77 Hz at 433 / 915 / 2400 MHz): at 89_433 the I/Q-path "
                         "compression product, kap conj(s)^3 with the counter-rotating s^5 pair, turning with "
-                        "the modulation phasor (pa_gain_mod.json 'iq_path_cubic'); elsewhere the gain step")
+                        "the modulation phasor (pa_gain_mod.json 'iq_path_cubic'); elsewhere the gain step"))
     g.add_argument("--rx-spur", dest="rx_spur", action="store_const", const=True, default=None,
-                   help="add the BB60 receiver's phase spur (1168-sample period, "
+                   help=S("the receiver's phase spur at 915 MHz too (on at 433 and 2400 MHz by default)",
+                     "add the BB60 receiver's phase spur (1168-sample period, "
                         "phase fixed to the capture start) as real captures carry "
                         "it. Default: on at 433 and 2400 MHz, off at 915 MHz; this "
-                        "option adds it at 915 MHz too (the fitted parameters exclude it)")
+                        "option adds it at 915 MHz too (the fitted parameters exclude it)"))
     # earlier default (before 2026-11-18): no receiver spur unless --rx-spur
     g.add_argument("--no-rx-spur", dest="rx_spur", action="store_const", const=False, help=H)
     g.add_argument("--channel", default=None,
-                   help="a propagation channel from a tap bank shipped in data/channels (e.g. tdla_300ns, "
+                   help=S("a propagation channel from a bank shipped in data/channels, e.g. tdla_300ns or mix",
+                     "a propagation channel from a tap bank shipped in data/channels (e.g. tdla_300ns, "
                         "tdld_30ns, mix; 3GPP TDL at 5 MS/s). One realisation per run; SNR as set. Off = no channel. "
-                        "Sionna is needed only to make new banks (make_channel_bank.py)")
+                        "Sionna is needed only to make new banks (make_channel_bank.py)"))
     g.add_argument("--channel-per-burst", action="store_true",
-                   help="with --channel: a new realisation every burst (block fading)")
+                   help=S("with --channel: a new channel every burst",
+                     "with --channel: a new realisation every burst (block fading)"))
     g.add_argument("--channel-fade", action="store_true",
-                   help="with --channel: the noise referenced to the power before the channel, so the "
-                        "SNR moves with the channel gain (default: data power restored, SNR as set)")
+                   help=S("with --channel: the SNR moves with the channel gain",
+                     "with --channel: the noise referenced to the power before the channel, so the "
+                        "SNR moves with the channel gain (default: data power restored, SNR as set)"))
 
     g = ap.add_argument_group("closer match to real captures (opt-in; docs/training_sets.md says what each "
                               "does to twin-trained nets)")
     g.add_argument("--match-captures", action="store_true",
-                   help="this config's options below that bring the twins' burst features closest to real "
+                   help=S("this config's options that bring the twins closest to real captures",
+                     "this config's options below that bring the twins' burst features closest to real "
                         "captures: " + "; ".join(f"{c} " + " ".join(MATCH_FLAGS[k] for k in v)
                                                  for c, v in MATCH_CAPTURES.items())
-                        + "; none at 915 MHz")
+                        + "; none at 915 MHz"))
     g.add_argument("--pa-quintic", action="store_true",
-                   help="89_433, 89_915: add each radio's measured quintic, u + b u|u|^2 + b5 u|u|^4 "
-                        "(pa_quintic.json). Off = the cubic alone")
+                   help=A("89_433, 89_915: add each radio's measured quintic, u + b u|u|^2 + b5 u|u|^4 "
+                        "(pa_quintic.json). Off = the cubic alone"))
     g.add_argument("--per-radio-iq-phase", action="store_true",
-                   help="each radio's measured IQ phase imbalance (iq_phase.json: July mean from the iq_time "
+                   help=A("each radio's measured IQ phase imbalance (iq_phase.json: July mean from the iq_time "
                         "estimator, plus the fleet's run spread beyond its floor) in place of the fleet draw, applied "
                         "as given at the modulator (no inverse calibration); configs in iq_phase.json only. Amplitude "
-                        "keeps its draw. Off = the fleet draw")
+                        "keeps its draw. Off = the fleet draw"))
     g.add_argument("--iq-at-modulator", action="store_true",
-                   help="the IQ block at the modulator, where the default puts it, with the stored values applied "
-                        "as given: no inverse calibration through the PA. Off = calibrated")
+                   help=A("the IQ block at the modulator, where the default puts it, with the stored values applied "
+                        "as given: no inverse calibration through the PA. Off = calibrated"))
     g.add_argument("--iq-before-pa", action="store_true",
-                   help="the IQ block on the PA input, after phase noise and the burst transient, with the stored "
-                        "values as given. Off = at the modulator")
+                   help=A("the IQ block on the PA input, after phase noise and the burst transient, with the stored "
+                        "values as given. Off = at the modulator"))
     g.add_argument("--pa-gain77", dest="pa_77", action="store_true",
-                   help="gain 77: each radio's small measured cubic instead of 0 (pa_77.json, "
-                        "sized so the burst-feature fit reads as on real July). Off = gated to 0")
+                   help=A("gain 77: each radio's small measured cubic instead of 0 (pa_77.json, "
+                        "sized so the burst-feature fit reads as on real July). Off = gated to 0"))
     g.add_argument("--pn-sample-rate", action="store_true",
-                   help="phase noise drawn at the sample rate from curves that reach 2.5 MHz "
+                   help=A("phase noise drawn at the sample rate from curves that reach 2.5 MHz "
                         "(pn_curves_fs.json), in place of the 1 MHz draw interpolated to the sample rate; "
-                        "takes the place of --pn-far, also in --match-captures")
+                        "takes the place of --pn-far, also in --match-captures"))
     g.add_argument("--pn-far", action="store_true",
-                   help="89_2400: phase noise above the curve's 500 kHz end, a flat level "
+                   help=A("89_2400: phase noise above the curve's 500 kHz end, a flat level "
                         "from 0.5 to 1.5 MHz, drawn per burst at the sample rate (pn_far.json; the radio's "
-                        "own where its curve is its own, else the fleet median)")
+                        "own where its curve is its own, else the fleet median)"))
     g.add_argument("--leak-tail-cal", dest="leak_cal", action="store_true",
-                   help="inject the leakage so the null-tail tone reads as on real captures "
-                        "(leak_tail_cal.json: a per-band gain and a fixed coherent part). Off = the table's level")
+                   help=A("inject the leakage so the null-tail tone reads as on real captures "
+                        "(leak_tail_cal.json: a per-band gain and a fixed coherent part). Off = the table's level"))
     g.add_argument("--leak-phase", action="store_true",
-                   help="the leakage angle relative to the signal drawn around the radio's "
-                        "measured value (leak_phase.json). Off = uniform per run")
+                   help=A("the leakage angle relative to the signal drawn around the radio's "
+                        "measured value (leak_phase.json). Off = uniform per run"))
     g.add_argument("--pa-mod-full", action="store_true",
-                   help="earlier extension of the gain-89 modulation (block 7): adds to the default gain step "
+                   help=A("earlier extension of the gain-89 modulation (block 7): adds to the default gain step "
                         "and swings an in-band-only cubic swing and a broadband part (the burst times a white "
                         "pattern per run), and turns the modulation on at gain 77. At 89_433 it brings back "
-                        "the earlier gain-step model in place of the I/Q-path default")
+                        "the earlier gain-step model in place of the I/Q-path default"))
     g.add_argument("--pa-mod-shaped", action="store_true",
-                   help="earlier model of block 7 (89_433): --pa-mod-full with its broadband part drawn with "
+                   help=A("earlier model of block 7 (89_433): --pa-mod-full with its broadband part drawn with "
                         "the measured spectrum (pa_gain_mod.json 'broadband_shape'), additive, rms per unit |b|; "
-                        "in place of the I/Q-path default")
+                        "in place of the I/Q-path default"))
     g.add_argument("--static-swing", action="store_true",
-                   help="89_433, with the I/Q-path default of block 7: a symbol-level stand-in for the parts of the "
+                   help=A("89_433, with the I/Q-path default of block 7: a symbol-level stand-in for the parts of the "
                         "modulation the default leaves out (docs/signal_chain.md, block 7). Adds the burst's fixed distortion (PA, "
                         "ISI, settling, ripple), in the signal band, times the modulation phasor once and twice per "
-                        "cycle, at the size measured on real captures (static_swing.json). Off = not added")
+                        "cycle, at the size measured on real captures (static_swing.json). Off = not added"))
 
     # Hidden: old spellings of renamed flags, and options that reproduce earlier versions.
     # All still work; CHANGELOG.md "Reproducing earlier versions" lists each with its date.
@@ -2735,12 +2773,15 @@ def main(argv=None):
                "--raw-taps", "--full-transient", "--fleet-pa-mod-size", "--no-pa-mod-2400", "--rx-tail-fir",
                "--zero-gap", "--pn-nyquist-half"):
         ap.add_argument(_f, action="store_true", help=H)
-    if not (sys.argv[1:] if argv is None else argv):
+    if not args:
         ap.print_usage(sys.stderr)
         ap.exit(2, "\nno options given, nothing written. Quick start:\n"
                    "  python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 2 --bursts 6 --out ./out\n"
                    "-h lists the options; --list-radios lists the radios and their configs.\n")
-    a = ap.parse_args(argv)
+    a = ap.parse_args(args)
+    if a.help_advanced:
+        ap.print_help()
+        ap.exit()
     if a.list_radios:
         for _r, _cfgs in _radio_configs().items():
             print(f"{_r}  {' '.join(_cfgs)}")
@@ -2748,46 +2789,63 @@ def main(argv=None):
     if (a.channel_per_burst or a.channel_fade) and not a.channel:
         ap.error("--channel-per-burst / --channel-fade need --channel")
 
-    prof, var = profile_from_log(a.radio, a.config, a.radial_filler,
-                                 continuous_pn=not a.per_burst_pn,
-                                 rx_spur=(a.config.lstrip("g") in RX_SPUR_DEFAULT
-                                          if a.rx_spur is None else a.rx_spur),
-                                 cubic_preamble=a.cubic_preamble,
-                                 pa_clean=a.pa_clean, pa_mod=a.pa_mod,
-                                 old_leakage=a.old_leakage,
-                                 fingerprint_only=not a.per_radio_nuisance,
-                                 pa_gate_2400=a.gate_pa_2400, snr_drop_db=a.snr_drop_db,
-                                 full_transient=a.full_transient, raw_taps=a.raw_taps,
-                                 bb60_passband=a.bb60_passband,
-                                 random_pa_mod_phase=a.random_pa_mod_phase,
-                                 old_pa_mod_swing=a.old_pa_mod_swing,
-                                 old_pa_mod_depth=a.old_pa_mod_depth,
-                                 per_radio_transient=a.per_radio_transient,
-                                 per_radio_pn=a.per_radio_pn,
-                                 no_pa_mod_2400=a.no_pa_mod_2400,
-                                 pa_mod_full=a.pa_mod_full,
-                                 fleet_pa_mod_size=a.fleet_pa_mod_size,
-                                 pa_quintic=a.pa_quintic, pa_mod_shaped=a.pa_mod_shaped,
-                                 pn_far=a.pn_far, leak_cal=a.leak_cal, pa_77=a.pa_77,
-                                 rx_tail_fir=a.rx_tail_fir, leak_phase=a.leak_phase,
-                                 channel=a.channel, channel_per_burst=a.channel_per_burst,
-                                 channel_fade=a.channel_fade, iq_path_cubic=a.iq_path_cubic,
-                                 zero_gap=a.zero_gap, match_captures=a.match_captures,
-                                 pn_sample_rate=a.pn_sample_rate, pn_nyquist_half=a.pn_nyquist_half,
-                                 static_swing=a.static_swing, per_radio_iq_phase=a.per_radio_iq_phase,
-                                 iq_before_pa=a.iq_before_pa, iq_at_modulator=a.iq_at_modulator,
-                                 leak_before_pa=a.leak_before_pa, iq_after_pa=a.iq_after_pa,
-                                 leak_after_pa=a.leak_after_pa, old_pn_level=a.old_pn_level)
-    describe(prof, var)
+    _notes = io.StringIO()             # profile_from_log's own lines: all of them for --dry-run, notices otherwise
+    with contextlib.redirect_stdout(_notes):
+        prof, var = profile_from_log(a.radio, a.config, a.radial_filler,
+                                     continuous_pn=not a.per_burst_pn,
+                                     rx_spur=a.rx_spur,          # None: RX_SPUR_DEFAULT, as from Python
+                                     cubic_preamble=a.cubic_preamble,
+                                     pa_clean=a.pa_clean, pa_mod=a.pa_mod,
+                                     old_leakage=a.old_leakage,
+                                     fingerprint_only=not a.per_radio_nuisance,
+                                     pa_gate_2400=a.gate_pa_2400, snr_drop_db=a.snr_drop_db,
+                                     full_transient=a.full_transient, raw_taps=a.raw_taps,
+                                     bb60_passband=a.bb60_passband,
+                                     random_pa_mod_phase=a.random_pa_mod_phase,
+                                     old_pa_mod_swing=a.old_pa_mod_swing,
+                                     old_pa_mod_depth=a.old_pa_mod_depth,
+                                     per_radio_transient=a.per_radio_transient,
+                                     per_radio_pn=a.per_radio_pn,
+                                     no_pa_mod_2400=a.no_pa_mod_2400,
+                                     pa_mod_full=a.pa_mod_full,
+                                     fleet_pa_mod_size=a.fleet_pa_mod_size,
+                                     pa_quintic=a.pa_quintic, pa_mod_shaped=a.pa_mod_shaped,
+                                     pn_far=a.pn_far, leak_cal=a.leak_cal, pa_77=a.pa_77,
+                                     rx_tail_fir=a.rx_tail_fir, leak_phase=a.leak_phase,
+                                     channel=a.channel, channel_per_burst=a.channel_per_burst,
+                                     channel_fade=a.channel_fade, iq_path_cubic=a.iq_path_cubic,
+                                     zero_gap=a.zero_gap, match_captures=a.match_captures,
+                                     pn_sample_rate=a.pn_sample_rate, pn_nyquist_half=a.pn_nyquist_half,
+                                     static_swing=a.static_swing, per_radio_iq_phase=a.per_radio_iq_phase,
+                                     iq_before_pa=a.iq_before_pa, iq_at_modulator=a.iq_at_modulator,
+                                     leak_before_pa=a.leak_before_pa, iq_after_pa=a.iq_after_pa,
+                                     leak_after_pa=a.leak_after_pa, old_pn_level=a.old_pn_level)
     if a.dry_run:
+        print(_notes.getvalue(), end="")
+        describe(prof, var)
         print("\n--dry-run: nothing written.")
         return
+    # a normal run: a short summary; --dry-run prints the full table
+    _basic = {"--radio", "--config", "--runs", "--bursts", "--seed", "--out"}
+    _given, _skip = [], False
+    for _t in args:
+        if _skip:
+            _skip = False
+        elif _t.split("=", 1)[0] in _basic:
+            _skip = "=" not in _t           # its value is the next word
+        else:
+            _given.append(_t)
+    print(f"{prof['radio']} / {prof['config']}, carrier {prof['fc_hz'] / 1e6:.2f} MHz: {a.runs} runs of "
+          f"{a.bursts} bursts, seed {a.seed}")
+    print("options: " + (" ".join(_given) if _given else "none (fingerprint-only defaults)"))
+    for _ln in _notes.getvalue().splitlines():
+        if not _ln.strip().startswith("CFO: precise per-run values for all"):
+            print(_ln)
     stamp = datetime.now(timezone.utc)
     out = a.out or (f"New_captures/4QAM_{a.radio}syn_sweep_"
                     f"{stamp:%Y%m%d}_{stamp:%H%M%S}_syn")
-    print(f"\nwriting -> {out}")
     root = generate(prof, var, a.runs, a.bursts, out, seed=a.seed)
-    print(f"\nwrote {a.runs} runs -> {root}")
+    print("wrote run_001" + (f" ... run_{a.runs:03d}" if a.runs > 1 else "") + f" -> {root}")
     print(f"profile + ground truth -> {root}")
 
 

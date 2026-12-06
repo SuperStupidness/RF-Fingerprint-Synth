@@ -16,7 +16,7 @@ Sample dataset (full set pending a storage solution): https://drive.google.com/d
 | [`docs/options.md`](docs/options.md) | Every command-line option. |
 | [`docs/signal_chain.md`](docs/signal_chain.md) | The model of each block, the data files, the parameter count and the variation kinds. |
 | [`docs/training_sets.md`](docs/training_sets.md) | Which options bring the twins closest to real captures, and what they do to networks trained on twins. |
-| [`classifier_repro/README.md`](classifier_repro/README.md) | The files and steps behind the radio identification table. |
+| [`classifier_repro/README.md`](classifier_repro/README.md) | The setup, limits, files and steps behind the radio identification table. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Update log, and the options that reproduce earlier versions. |
 
 ## Install
@@ -41,7 +41,7 @@ python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 2 --bursts 6 --ou
 
 One `--seed` gives every radio the same phases, sampling offset, IQ imbalance and SNR, so give each radio of a set its own seed.
 
-`--dry-run` prints the profile and variation spec and writes nothing. The other options come in three groups (`python synth_dataset.py -h` lists the same groups). [`docs/options.md`](docs/options.md) describes each option.
+`--dry-run` prints the profile and variation spec and writes nothing; a normal run prints a short summary. The other options come in three groups. `python synth_dataset.py -h` lists the first two and `--match-captures`; `--help-advanced` lists every option. [`docs/options.md`](docs/options.md) describes each option.
 
 | Group | What it changes | Options |
 | :--- | :--- | :--- |
@@ -60,7 +60,9 @@ out/77_433/
     capture_*_combined.*    # synthetic receive capture
 ```
 
-`ground_truth.json` lets you score an estimator against the injected value.
+`ground_truth.json` lets you score an estimator against the injected value. `pn_tangential_deg` in `ground_truth.json` is a diagnostic of the profile and is not injected.
+
+A relative `--out` is taken from the folder the command is run from. A folder that already holds a set is not written over, so give each radio its own, for example `--out ./out/30BF779`.
 
 To load the quick start's output:
 
@@ -151,51 +153,15 @@ A network trained only on synthetic bursts identifies the real radios: 79 % agai
 
 Adding synthetic bursts to the real training set raises the accuracy from 70 % to 77 % for 24 radios, and each of the two seeds is above both real-only seeds. For 12 radios the mean rises from 75.8 % to 82.5 %: one seed gains 14 points and the other is one test run below real only.
 
-### Setup
-
-- **Real data.** One recording session, 100 runs of 50 bursts per radio. Runs 1–10 and 21–90 are for training and runs 91–100 for testing.
-- **Synthetic data.** 100 runs of 50 bursts per radio from this generator, with each radio's own measured values and run-to-run spreads (`--per-radio-nuisance --match-captures`), generated before 2026-12-06 with the earlier block order (`--iq-after-pa --leak-after-pa`). Blocks that the generator models as common to the fleet stay common. The burst sets were cut with the measurement repository's dataset builder, which generates each run as 762 bursts and keeps 50 evenly spread bursts, as the real sets were sampled. 80 of the 100 runs are used for training, as for the real data. The per-radio and fleet values behind this set were refitted on the training runs only, runs 1–10 and 21–90; Limits lists what still rests on the whole session. That fit is a separate data folder, `heldout_data_89_433.zip` in the release; the generator reads it when the environment variable `SG_DATA_DIR` points to the unpacked folder.
-- **Real + synthetic.** Each training batch holds equal numbers of real and synthetic runs per radio.
-- **Network.** A ResNet-18-style 1-D encoder that turns a burst into a vector of 128 numbers, trained for 4000 steps with the same settings in every row. The last checkpoint is used.
-- **Inputs.** Raw IQ is the burst as received, with its carrier frequency offset. The residual is the burst with the carrier frequency offset removed and the fitted transmitted burst subtracted.
-- **Enrolment and scoring.** In every row, each radio is enrolled with its real runs 21–30: the mean vector over those runs is its reference. A test run of 50 bursts is assigned to the closest reference. The 12-radio column scores the same networks on a fixed subset of 12 radios.
-
-### Limits
-
-- One configuration, one recording session and two training seeds. The test runs come from the same session as the training runs.
-- The synthetic set was built from a fit without the test runs: every per-radio and fleet value the synthetic radios read at this configuration comes from runs 1–10 and 21–90. Four things still rest on the whole session:
-  - the two receive filters and the level of the post-filter floor, which belong to the receiver and are the same for every radio;
-  - the choices of model: the I/Q-path product for the gain-89 modulation, the quintic order of the PA, and the list of options behind `--match-captures`;
-  - one correction of the 89_433 phase-noise curves, which was measured on synthetic bursts built from the whole-session fit;
-  - the leakage angle of one radio, 30EAE3E, where the refit's estimator differs from the shipped value by 1.6° on the same runs.
-- An earlier version of this table used the generator fitted on the whole session: 76 % for synthetic only and 80 % for real + synthetic (24 radios). Its files are in the [classifier-repro-v1 release](https://github.com/SuperStupidness/RF-Fingerprint-Synth/releases/tag/classifier-repro-v1). Against the data shipped at the time, three changes at 89_433 that follow from the change of runs are worth naming: every radio's phase-noise level is the fleet mean (the shipped data give it too since one failed fit was left out on 2026-12-06), the top of the phase-noise curves moved (500 kHz by a median of 3.4 dB), and the leakage tail calibration gain is −0.11 dB in place of −0.01 dB. The two versions of the table differ by about as much as two seeds do.
-
-### Reproduce the table
-
-```bash
-pip install -r classifier_repro/requirements.txt
-python classifier_repro/reproduce_classifier_table.py --assets ASSETS
-```
-
-`ASSETS` is the folder that holds `classifier_checkpoints_v2.zip` and `classifier_eval_bursts_89_433.zip` of the [classifier-repro-v2 release](https://github.com/SuperStupidness/RF-Fingerprint-Synth/releases/tag/classifier-repro-v2), unpacked (1.4 GB). It holds the trained networks and the real bursts they are scored on.
-
-The script scores the ten trained networks on the real bursts and trains nothing. It runs on a CPU in about 40 minutes with four threads and needs about 3 GB of memory. `--smoke` runs the whole pipeline in seconds on made-up data. [`classifier_repro/README.md`](classifier_repro/README.md) lists the files and the steps.
+[`classifier_repro/README.md`](classifier_repro/README.md) gives the setup, the limits and how to reproduce the table.
 
 ## Known limitations
 
-[`docs/signal_chain.md`](docs/signal_chain.md#known-gaps-in-detail) has the measurements behind the first two.
-
-- **Bursts are slightly too clean.** Measured with the gain-step model, before 2026-11-17, the burst-to-burst deviation is 0.5–1 dB below real at gain 77 and 1–2.5 dB at gain 89; this still holds at 89_915 and 89_2400. At 89_433 the 2026-11-17 default matches real within 0.1 dB.
-- **The 89_433 cubic reads low** by 0.0027–0.0029, about half a radio sd, depending on how it is measured.
-- **In-burst frequency pull is not modelled.** While transmitting data, real radios sit about 7 ppb below their long-term frequency.
-- **Phase noise above ~200 kHz** is below the thermal noise at 2400 MHz and on some 89_433 radios, so there the curve is set by the total in-burst variance and a no-rise constraint. The top knot is weakly set: refitting the 89_433 curves without the test runs moves the 500 kHz knot by a median of 3.4 dB, against 0.1 dB from 1.5 Hz to 51 kHz. Above 500 kHz the curve carries nothing; `--pn-far` adds the measured level at 2400 MHz.
-- **Profiles come from cabled captures.** Propagation enters only through `--channel`. Fitting a new radio from its own captures is not part of this repository.
+- **Profiles come from cabled captures.** Propagation enters only through `--channel`.
+- **Fitting a new radio** from its own captures is not part of this repository.
 - **Session-to-session change is not modelled.** Every profile comes from each radio's first capture session. Real radios drift between sessions (carrier offset, leakage, PA), and the carrier offset shift is shared across bands.
-- **The leakage phase is random per run by default.** On real captures it is a fixed value per radio; `--leak-phase` sets it at 433 and 2400 MHz. 915 MHz has no measured angles yet and stays uniform.
-- **A few profiles carry wideband tangential noise that is not LO phase noise** (30BF7C1/89_433, and milder 30ECB71/89_915); one curve reproduces 0.82–0.90× of it.
-- **ISI is three fixed taps**, so amplitude states are slightly sharper than on real hardware.
-- **Two-state leakage at gain 89** is fitted as a mixture; its mechanism is unresolved.
-- **`clock_phase_mean_samp`** in the log is a wrapping artifact.
+
+[`docs/signal_chain.md`](docs/signal_chain.md#known-gaps-in-detail) lists the other known gaps, with the measurements behind two of them.
 
 ## Bundled library
 
