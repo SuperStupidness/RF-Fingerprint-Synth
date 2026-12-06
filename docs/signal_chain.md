@@ -125,7 +125,7 @@ The block has two models. At 89_433 the default is the I/Q-path compression prod
 at the PA output, before the ISI taps, over the whole burst (`s` the PA input, `κ_j = −K·r_j`, coefficients rounded; exact values in `data/pa_gain_mod.json`).
 
 - `K = 0.945·a`, so it is per radio as the gain step (fleet 0.046).
-- The counter-rotating pair `p5`, `p7` is each radio's own (`pair_per_radio`; fleet p5 = 0.277−0.074j, p7 = −0.150+0.031j for radios that do not exist, such as `--population`).
+- The counter-rotating pair `p5`, `p7` is each radio's own (`pair_per_radio`; fleet p5 = 0.277−0.074j, p7 = −0.150+0.031j for radios that do not exist, such as the synthetic radios of the measurement repository's dataset builder, `--population`).
 - The term is built from the PA input without its phase noise and without the burst transient's phase, and then given both, as the I and Q paths come before the mixer and both phases come from the LO.
 - With it, the gain step, the cubic and tap swings, the in-band swing and the broadband part are all off.
 - The term gets the PA's output gain and goes through the taps, settling and ripple with the burst; the data-power normalisation is taken without it, so its magnitude swing is kept.

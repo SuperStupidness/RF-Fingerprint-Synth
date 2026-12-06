@@ -30,7 +30,7 @@ Named inputs and expected outputs:
     before IQ) r0 e^{-2j theta}; rounding only
   (bit identity off: the 77_433 and 77_2400 cases' before_2026_12_06 states in regression_hashes.json, recorded before
   the change and restored by --iq-after-pa --leak-after-pa)
-    python -m pytest -q github_generator/tests/test_iq_phase_flag.py
+    python -m pytest -q tests/test_iq_phase_flag.py
 """
 import hashlib
 import json

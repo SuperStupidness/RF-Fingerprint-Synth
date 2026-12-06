@@ -10,7 +10,7 @@ Named inputs and expected outputs:
     harmonic's complex coefficient c = a exp(j theta) within 3 SE of the profile's, SE = rms spread of c over 8
     disjoint blocks of 25 bursts (each block's phase moved back to the capture start) / sqrt(8); with rx_spur=False
     each |c| within 3 SE of 0
-    python -m pytest -q github_generator/tests/test_rx_spur_default.py
+    python -m pytest -q tests/test_rx_spur_default.py
 """
 import contextlib
 import hashlib

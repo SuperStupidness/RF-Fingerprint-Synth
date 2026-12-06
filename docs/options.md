@@ -12,7 +12,7 @@ python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 2 --bursts 6 --ou
 
 `--config` is `<gain>_<band MHz>`: gain 77 or 89, band 433, 915 or 2400. `--dry-run` prints the profile and variation spec and writes nothing; a normal run prints a short summary. `--list-radios` lists the radios and the configs each has, then exits; other options are ignored. With no options at all the script prints its usage and the quick start, and writes nothing.
 
-One `--seed` gives every radio the same phases, sampling offset, IQ imbalance and SNR, so give each radio of a set its own seed. A relative `--out` is taken from the folder the command is run from; the runs, `profile.json` and `ground_truth.json` go in `<out>/<config>/`. A folder that already holds a set (a `profile.json` or a `run_NNN` folder) stops the run before anything is written, so give each radio its own, for example `--out ./out/30BF779`.
+One `--seed` gives every radio the same phases, sampling offset, IQ imbalance and SNR, so give each radio of a set its own seed. A relative `--out` is taken from the folder the command is run from; the runs, `profile.json` and `ground_truth.json` go in `<out>/<radio>/<config>/`, so one `--out` holds a set of radios. A radio/config folder that already holds a set (a `profile.json` or a `run_NNN` folder) stops the run before anything is written. Without `--out` the set goes in `New_captures/4QAM_<radio>syn_sweep_<UTC date>_<time>_syn/<config>/`, the layout of a real sweep, which already names the radio.
 
 ## Variation
 
@@ -31,6 +31,7 @@ What is per radio and what is drawn from the fleet. The default split is the tab
 | :--- | :--- |
 | `--no-gain89-mod` | Leave out the gain-89 modulation (block 7). |
 | `--rx-spur` | Add the BB60 receiver's phase spur at 915 MHz too (block 14). It is on by default at 433 and 2400 MHz, as real captures carry it there. |
+| `--no-rx-spur` | Leave the receiver spur out at 433 and 2400 MHz too, the command line's default before 2026-11-18 (`rx_spur=False` from Python). `--help-advanced` lists it. |
 | `--channel NAME` | A propagation channel from a tap bank in `data/channels/`, for example `--channel tdla_300ns`. Off = no channel. See "The channel option" below. |
 | `--channel-per-burst` | With `--channel`: a new realisation every burst. |
 | `--channel-fade` | With `--channel`: the SNR follows the channel gain. |

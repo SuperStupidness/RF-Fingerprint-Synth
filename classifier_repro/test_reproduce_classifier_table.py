@@ -9,6 +9,8 @@ Run with pytest, or as a script (python test_reproduce_classifier_table.py) wher
 - check_md5: a listing that matches passes; one changed byte stops with SystemExit.
 - compare: the same table and picks give "equal" and "0 of 2"; one changed pick gives "1 of 2".
 - --smoke: the table header plus 5 rows x 3 lines, in seconds.
+- examples/labelled_bursts.py --tiny: its files load with load_radio, and the raw-IQ and residual inputs embed to
+  (8, 128) per radio.
 Mutation shown in the report: picks() taking argmax over all columns fails test_picks_restriction.
 """
 import hashlib
@@ -80,6 +82,24 @@ def test_smoke() -> None:
         lines = R.main(["--smoke", "--out", d])
     assert len(lines) == 1 + 5 * 3 and lines[0] == R.TABLE_HEAD
     assert sum(line.split(" | ")[2] == "mean" for line in lines[1:]) == 5
+
+
+def test_example_set_feeds_the_encoder() -> None:
+    """examples/labelled_bursts.py --tiny: load_radio reads each radio's files, and both network inputs embed to
+    (8, 128) per radio (8 bursts each)."""
+    import contextlib
+    import io
+    import json
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
+    import labelled_bursts
+    with tempfile.TemporaryDirectory() as d:
+        with contextlib.redirect_stdout(io.StringIO()):
+            labelled_bursts.main(["--tiny", "--out", str(Path(d) / "set")])
+        for r in json.loads((Path(d) / "set" / "set.json").read_text())["radios"]:
+            b = R.load_radio(Path(d) / "set", r)
+            for kind, model in (("raw IQ", R.Encoder(embed_dim=128)),
+                                ("residual", R.Encoder(embed_dim=128, in_ch=2, align=False))):
+                assert R.embed(model, R.net_input(kind, b["x"], b["tx"][b["txidx"]])).shape == (8, 128), (r, kind)
 
 
 if __name__ == "__main__":

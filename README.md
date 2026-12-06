@@ -6,7 +6,7 @@ A measured digital twin of 24 USRP B210 transmitters. It generates synthetic SRR
 
 Each block is checked against those recordings, and each impairment is marked as device-fixed or session-dependent: by default only the device-fixed ones stay per radio, and everything else is drawn from the whole fleet on every run. Output matches the real capture layout, so the same analysis code reads real and synthetic data. You can also build your own radios and fleets from the same blocks (`build_your_own_radio.ipynb`).
 
-Sample dataset (full set pending a storage solution): https://drive.google.com/drive/folders/1A3LalT3Ojt_YU07PwynkjhlF8aStcJZV?usp=sharing
+Sample dataset (optional; the generator runs without it; full set pending a storage solution): https://drive.google.com/drive/folders/1A3LalT3Ojt_YU07PwynkjhlF8aStcJZV?usp=sharing
 
 ## Where to find what
 
@@ -17,6 +17,7 @@ Sample dataset (full set pending a storage solution): https://drive.google.com/d
 | [`docs/signal_chain.md`](docs/signal_chain.md) | The model of each block, the data files, the parameter count and the variation kinds. |
 | [`docs/training_sets.md`](docs/training_sets.md) | Which options bring the twins closest to real captures, and what they do to networks trained on twins. |
 | [`classifier_repro/README.md`](classifier_repro/README.md) | The setup, limits, files and steps behind the radio identification table. |
+| [`analysis_scripts/README.md`](analysis_scripts/README.md) | Which analysis scripts run in a clone, and the four that need the raw captures. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Update log, and the options that reproduce earlier versions. |
 
 ## Install
@@ -52,7 +53,7 @@ One `--seed` gives every radio the same phases, sampling offset, IQ imbalance an
 ### Output layout
 
 ```text
-out/77_433/
+out/30BF7B6/77_433/
   profile.json              # device profile and variation spec
   ground_truth.json         # exact per-run values of every varying parameter
   run_001/valid/
@@ -62,7 +63,7 @@ out/77_433/
 
 `ground_truth.json` lets you score an estimator against the injected value. `pn_tangential_deg` in `ground_truth.json` is a diagnostic of the profile and is not injected.
 
-A relative `--out` is taken from the folder the command is run from. A folder that already holds a set is not written over, so give each radio its own, for example `--out ./out/30BF779`.
+A relative `--out` is taken from the folder the command is run from. Each radio gets its own folder under `--out`, so one `--out` holds a set of radios; writing the same radio and config into it twice stops.
 
 To load the quick start's output:
 
@@ -73,7 +74,7 @@ from pathlib import Path
 import numpy as np
 import synth_dataset as sd                       # run from the repository folder
 
-d = Path("out/77_433")                           # the quick start's output
+d = Path("out/30BF7B6/77_433")                   # the quick start's output
 cap = next((d / "run_001" / "valid").glob("capture_*.sigmf-data"))
 x = np.fromfile(cap, dtype=np.complex64)         # complex64 at sd.FS samples/s (5 MS/s)
 n = x.size // sd.BURST_SPACING                   # one slot of BURST_SPACING samples per burst
@@ -96,7 +97,9 @@ print(prof["radio"], prof["config"], bursts.shape, truth[0]["snr_db"])
 4. **`paper_figures.ipynb`** — reproduce the paper's measurement figures. Under a minute.
 5. **`wifi_reconstruction.ipynb`** — rebuild a real 802.11g capture block by block from fitted impairments.
 
-The figure scripts in `analysis_scripts/` also run on their own; `fig_wifi_reconstruction.py` is the one no notebook calls.
+The figure scripts in `analysis_scripts/` also run on their own; `fig_wifi_reconstruction.py` is the one no notebook calls. [`analysis_scripts/README.md`](analysis_scripts/README.md) says which scripts run in a clone.
+
+[`examples/labelled_bursts.py`](examples/labelled_bursts.py) is an example for machine-learning users: labelled bursts of several radios, each with its own seed, with the PA and phase-noise spread widened, in the format `classifier_repro/` reads. It is not the recipe behind the radio-identification table below.
 
 ## Signal chain
 

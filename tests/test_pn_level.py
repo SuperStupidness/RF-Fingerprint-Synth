@@ -11,7 +11,7 @@ Named inputs and expected outputs:
     fields (6 runs) in its "old_pn_level" block
   4 profile_from_log at 89_433: pn_level_shared true by default, with --per-radio-nuisance and with --per-radio-pn;
     false with --old-pn-level, where 30ECB71's pn_mask is the earlier one; false at 89_2400
-    python -m pytest -q github_generator/tests/test_pn_level.py
+    python -m pytest -q tests/test_pn_level.py
 """
 import contextlib
 import io

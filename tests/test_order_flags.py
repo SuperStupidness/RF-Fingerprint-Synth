@@ -55,7 +55,7 @@ Named inputs and expected outputs (EARLIER = --iq-after-pa --leak-after-pa; each
     relative 1e-6); None where that exceeds IQ_INVERSE_MAX_GAIN (b -0.30 on the SRRC burst), a value at the shipped
     worst (30ECB66, 89_433, b -0.208); in synth_run a warning and the stored image as given, iq_mod_image = nu / mu
   (bit identity of EARLIER with the output before 2026-12-06: every case in regression_hashes.json)
-    python -m pytest -q github_generator/tests/test_order_flags.py
+    python -m pytest -q tests/test_order_flags.py
 """
 import contextlib
 import io

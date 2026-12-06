@@ -2355,9 +2355,9 @@ def write_run(root, idx, tx, rx, prof, stamp):
                          "stream:sample_rate": FS,
                          "stream:center_freq": prof["fc_hz"],
                          "stream:bandwidth": 3.75e6})
-    # as the real BB60 writer: one annotation of its chunk size
+    # as the real BB60 writer: one annotation of its chunk size, or of the whole file where that is shorter
     mr["annotations"] = [{"core:sample_start": 0,
-                          "core:sample_count": CHUNK_SAMPLES,
+                          "core:sample_count": int(min(rx.size, CHUNK_SAMPLES)),
                           "capture:bandwidth": 3.75e6,
                           "capture:firmware_version": "8",
                           "capture:temperature": 40.0}]
@@ -2373,9 +2373,12 @@ def truth_fields(p, burst_idx=None):
 
 
 def generate(prof, var, n_runs, n_bursts, out, seed=0, verbose=True,
-             write_data=True):
-    """write_data=False replays the parameter draws and writes ground truth
-    WITHOUT the waveforms -- for recovering provenance of an existing set."""
+             write_data=True, radio_folder=True):
+    """Write n_runs runs of n_bursts bursts to <out>/<radio>/<config>/ (run_NNN/valid/, profile.json,
+    ground_truth.json) and return that folder. radio_folder=False gives the layout from before 2026-12-06
+    (ninth update), <out>/<config>/. A relative out is taken from the working folder.
+    write_data=False replays the parameter draws and writes ground truth WITHOUT the waveforms -- for
+    recovering provenance of an existing set; a set written before the ninth update needs radio_folder=False."""
     # The run stream depends on seed only, so for one seed every config of a radio repeats the
     # same draws. Kept: salting it would change the default output. Callers that need distinct
     # streams salt the seed themselves (build_burst_dataset.py does, with crc32 of radio/config);
@@ -2385,9 +2388,14 @@ def generate(prof, var, n_runs, n_bursts, out, seed=0, verbose=True,
     root = Path(out)
     if not root.is_absolute():                    # the working folder, as for any command-line path
         root = Path.cwd() / root
+    if radio_folder:                              # one --out holds a set of radios (2026-12-06, ninth update)
+        if not prof.get("radio"):
+            raise SystemExit("the profile has no 'radio', which names its folder under out: set profile['radio'] "
+                             "or pass radio_folder=False")
+        root = root / str(prof["radio"])
     root = root / prof["config"]
-    # one set per folder: a second set (another radio, or the same one again) would put its run files beside the
-    # first's and overwrite profile.json and ground_truth.json. write_data=False replays an existing set.
+    # one set per folder: a second set (the same radio again, or another radio with radio_folder=False) would put its
+    # run files beside the first's and overwrite profile.json and ground_truth.json. write_data=False replays one.
     if write_data and ((root / "profile.json").exists() or any(root.glob("run_[0-9][0-9][0-9]"))):
         try:
             _old = json.loads((root / "profile.json").read_text())
@@ -2395,6 +2403,9 @@ def generate(prof, var, n_runs, n_bursts, out, seed=0, verbose=True,
         except (OSError, ValueError, KeyError):
             _held = "run folders of an earlier set"
         _new = prof.get("radio", "this radio")
+        if radio_folder:
+            raise SystemExit(f"{root} already holds {_held}; writing it again would mix two sets. Choose another "
+                             f"--out (out= in Python), or remove {root} first.")
         raise SystemExit(f"{root} already holds {_held}; writing {_new} there would mix two sets. Choose another "
                          f"output folder, for example --out {Path(out) / str(_new)} (out= in Python), or remove "
                          f"{root} first.")
@@ -2639,9 +2650,10 @@ def main(argv=None):
                    help="seed of the random draws (default 0). One seed gives every radio the same phases, sampling "
                         "offset, IQ imbalance and SNR, so give each radio of a set its own seed")
     g.add_argument("--out", default=None,
-                   help="output folder; the runs, profile.json and ground_truth.json go in <out>/<config>/, which "
-                        "must not hold a set already. A relative path is taken from the folder the command is run "
-                        "from (default New_captures/4QAM_<radio>syn_sweep_<UTC date>_<time>_syn)")
+                   help="output folder; the runs, profile.json and ground_truth.json go in <out>/<radio>/<config>/, "
+                        "which must not hold a set already, so one --out holds a set of radios. A relative path is "
+                        "taken from the folder the command is run from. Default: "
+                        "New_captures/4QAM_<radio>syn_sweep_<UTC date>_<time>_syn/<config>/")
     g.add_argument("--dry-run", action="store_true",
                    help="print the profile and variation spec, write nothing")
     g.add_argument("--list-radios", action="store_true",
@@ -2681,8 +2693,9 @@ def main(argv=None):
                         "phase fixed to the capture start) as real captures carry "
                         "it. Default: on at 433 and 2400 MHz, off at 915 MHz; this "
                         "option adds it at 915 MHz too (the fitted parameters exclude it)"))
-    # earlier default (before 2026-11-18): no receiver spur unless --rx-spur
-    g.add_argument("--no-rx-spur", dest="rx_spur", action="store_const", const=False, help=H)
+    g.add_argument("--no-rx-spur", dest="rx_spur", action="store_const", const=False,
+                   help=A("leave the receiver spur out at 433 and 2400 MHz too, the command line's default before "
+                          "2026-11-18 (rx_spur=False from Python)"))
     g.add_argument("--channel", default=None,
                    help=S("a propagation channel from a bank shipped in data/channels, e.g. tdla_300ns or mix",
                      "a propagation channel from a tap bank shipped in data/channels (e.g. tdla_300ns, "
@@ -2773,6 +2786,7 @@ def main(argv=None):
                "--raw-taps", "--full-transient", "--fleet-pa-mod-size", "--no-pa-mod-2400", "--rx-tail-fir",
                "--zero-gap", "--pn-nyquist-half"):
         ap.add_argument(_f, action="store_true", help=H)
+    ap.add_argument("--no-radio-folder", action="store_true", help=H)  # <out>/<config>/: before 2026-12-06 (ninth)
     if not args:
         ap.print_usage(sys.stderr)
         ap.exit(2, "\nno options given, nothing written. Quick start:\n"
@@ -2835,8 +2849,8 @@ def main(argv=None):
             _skip = "=" not in _t           # its value is the next word
         else:
             _given.append(_t)
-    print(f"{prof['radio']} / {prof['config']}, carrier {prof['fc_hz'] / 1e6:.2f} MHz: {a.runs} runs of "
-          f"{a.bursts} bursts, seed {a.seed}")
+    print(f"{prof['radio']} / {prof['config']}, carrier {prof['fc_hz'] / 1e6:.2f} MHz: {a.runs} "
+          f"run{'s' if a.runs != 1 else ''} of {a.bursts} burst{'s' if a.bursts != 1 else ''}, seed {a.seed}")
     print("options: " + (" ".join(_given) if _given else "none (fingerprint-only defaults)"))
     for _ln in _notes.getvalue().splitlines():
         if not _ln.strip().startswith("CFO: precise per-run values for all"):
@@ -2844,7 +2858,9 @@ def main(argv=None):
     stamp = datetime.now(timezone.utc)
     out = a.out or (f"New_captures/4QAM_{a.radio}syn_sweep_"
                     f"{stamp:%Y%m%d}_{stamp:%H%M%S}_syn")
-    root = generate(prof, var, a.runs, a.bursts, out, seed=a.seed)
+    # the default folder already names the radio and has the layout of a real sweep: no radio folder in it
+    root = generate(prof, var, a.runs, a.bursts, out, seed=a.seed,
+                    radio_folder=a.out is not None and not a.no_radio_folder)
     print("wrote run_001" + (f" ... run_{a.runs:03d}" if a.runs > 1 else "") + f" -> {root}")
     print(f"profile + ground truth -> {root}")
 

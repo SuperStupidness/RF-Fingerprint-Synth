@@ -1,8 +1,8 @@
 """A new user's first commands (2026-12-06, seventh update, from a review of the public repository at 5ff2e6a).
 
 Named inputs and expected outputs (QUICK = the README's quick start: 30BF7B6, 77_433, 2 runs of 6 bursts):
-  1 QUICK with --out in tmp: the last printed line names <out>/77_433, the folder that holds profile.json and
-    ground_truth.json
+  1 QUICK with --out in tmp: the last printed line names <out>/30BF7B6/77_433 (since the ninth update), the folder
+    that holds profile.json and ground_truth.json
   2 no arguments: the usage, "nothing written" and the quick-start command; exit code 2; nothing written, either from
     the command line (subprocess) or by main([])
   3 --radio MYRADIO --config 77_433, and --radio 30BF7B6 --config 77_434 (and g77_434): each stops with its own message
@@ -13,7 +13,7 @@ Named inputs and expected outputs (QUICK = the README's quick start: 30BF7B6, 77
     seven ground-truth fields equal, isi_shift_khz not
   6 the README's "Output layout" Python block, run as written in a folder that holds QUICK's out/: bursts of shape
     (6, BURST_LEN), and the print names 30BF7B6 77_433
-    python -m pytest -q github_generator/tests/test_new_user.py
+    python -m pytest -q tests/test_new_user.py
 """
 import contextlib
 import io
@@ -43,7 +43,7 @@ def _run_main(argv):
 def test_last_line_names_profile_folder(tmp_path):
     out = _run_main([*QUICK, "--out", str(tmp_path / "out")])
     root = Path(out.strip().splitlines()[-1].split("->", 1)[1].strip())
-    assert root == tmp_path / "out" / "77_433"
+    assert root == tmp_path / "out" / "30BF7B6" / "77_433"
     assert (root / "profile.json").is_file() and (root / "ground_truth.json").is_file()
 
 

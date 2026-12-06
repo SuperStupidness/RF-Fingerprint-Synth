@@ -51,7 +51,8 @@ The list was also tried as a training recipe, with nets trained on twins only an
 ### Setup
 
 - Nets were trained on twins only and scored on real captures of 12 radios (12-way, chance 8 %, 5 seeds each).
-- Twin recipe: 300 runs of 20 bursts per radio, `--widen pn=1,pa=0.7`. `--widen` is an option of the measurement repository's dataset builder. The PA widening is an allowance for the change between sessions.
+- Twin recipe: 300 runs of 20 bursts per radio, `--widen pn=1,pa=0.7`. `--widen` is an option of the measurement repository's dataset builder, which is not public; the numbers on this page were measured with its sets. The PA widening is an allowance for the change between sessions.
+- [`examples/labelled_bursts.py`](../examples/labelled_bursts.py) does the builder's widening with the generator's variation spec and leaves out its other steps (the PA quintic's shift, payload pools, `--neutralise`, `--population`, burst detection). No network has been trained on its output.
 - Scores are per-run accuracy, mean over seeds, on a session recorded weeks later, on a session recorded at 40 MS/s (HR), and on held-out runs of the July session the twins were fitted to.
 - The kept checkpoint is chosen on July validation runs, so the July column reads somewhat high.
 - The first row is the same net trained on real July bursts (2 seeds): it scores 100 % on July and much less on the later sessions, so the July column says little about how a set carries to a new session.

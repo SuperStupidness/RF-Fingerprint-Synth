@@ -51,7 +51,8 @@ def run_hashes(args, out, drop=(), records=()):
     r = subprocess.run([sys.executable, str(G / "synth_dataset.py"), *STORED["common_args"], *args, "--out", str(out)],
                        check=False, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
-    (cfg,) = Path(out).iterdir()
+    (radio,) = Path(out).iterdir()                  # <out>/<radio>/<config> since the ninth update of 2026-12-06
+    (cfg,) = radio.iterdir()
     v = cfg / "run_001" / "valid"
     return {"tx": hashlib.md5(next(v.glob("4qam_srrc_syn_tx_*.sigmf-data")).read_bytes()).hexdigest(),
             "rx": hashlib.md5(next(v.glob("capture_*_combined.sigmf-data")).read_bytes()).hexdigest(),

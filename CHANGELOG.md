@@ -25,18 +25,56 @@ These options still work but are left out of `-h` and the option tables in `docs
 | `--zero-gap` | the samples between bursts left at exact zeros | 2026-11-16 |
 | `--gain-step-mod` | 89_433 gain-89 modulation as the gain step with cubic and tap swings (`--pa-mod-full` and `--pa-mod-shaped` also give it) | 2026-11-17 |
 | `--fleet-pn` | every radio on the fleet's median phase-noise curve, also the five radios with fast phase noise at 89_2400 | 2026-11-17 |
-| `--no-rx-spur` | no receiver spur on the command line unless `--rx-spur` | 2026-11-18 |
 | `--pn-nyquist-half` | phase-noise draws of even length with their last frequency bin at half power | 2026-11-21 |
 | `--iq-after-pa` | the IQ block after the band ripple, with the stored values as given | 2026-12-06 |
 | `--leak-after-pa` | the leak added after the PA only, without the PA's cross terms | 2026-12-06 |
 | `--old-pn-level` | 30ECB71's 89_433 phase-noise level with its failed run-60 fit in the mean, so every radio keeps its own level at 89_433 | 2026-12-06 (fifth update) |
+| `--no-radio-folder` | the set written to `<out>/<config>/`, without the radio's folder | 2026-12-06 (ninth update) |
 | `--radial-filler` | adds the unmodelled radial remainder; never the default | — |
 
 The options add up: output from before an earlier date also needs every option dated after it, for example `--gain-step-mod --zero-gap` for the 2026-11-15 output at 89_433, and `--old-pn-level --iq-after-pa --leak-after-pa` for the output from before the fourth update of 2026-12-06. Runs made before the fourth update of 2026-12-06 with `--iq-at-modulator` or `--iq-before-pa` had the leak after the PA; add `--leak-after-pa` to reproduce them.
 
 Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured. From 2026-12-06 `--leak-before-pa` changes nothing on its own: the leak enters the PA by default. It still stops with `--leak-after-pa`, and where the PA is not the cubic.
 
-From Python, `profile_from_log(..., rx_spur=False)` gives the output from before the eighth update of 2026-12-06 at 433 and 2400 MHz, where the receiver spur is now on by default.
+`--no-rx-spur` gives the command line's output from before 2026-11-18, with no receiver spur unless `--rx-spur`; since the ninth update of 2026-12-06 `--help-advanced` and `docs/options.md` list it. From Python, `profile_from_log(..., rx_spur=False)` gives the output from before the eighth update of 2026-12-06 at 433 and 2400 MHz, where the receiver spur is now on by default. `generate(..., radio_folder=False)` gives the folder layout from before the ninth update, `<out>/<config>/`; it is also what `write_data=False` needs to replay a set written before then.
+
+## 2026-12-06 (ninth update)
+
+The radio's own folder in the output path, decided by the user after the eighth update, and five points from a second round of the new-user review, approved by the user. The transmitted and received IQ, `profile.json` and `ground_truth.json` do not change: every stored regression case passes as stored.
+
+### Changed
+
+- **`--out X` writes `X/<radio>/<config>/`**, with `run_NNN/`, `profile.json` and `ground_truth.json` in it as before, so one `--out` holds a set of radios. `generate(..., out=X)` from Python does the same; its new keyword `radio_folder=False`, and the hidden option `--no-radio-folder`, give the earlier `X/<config>/` file for file.
+- Without `--out` the set still goes in `New_captures/4QAM_<radio>syn_sweep_<UTC date>_<time>_syn/<config>/`, the layout of a real sweep, which already names the radio.
+- The stop on an existing set now looks at `<out>/<radio>/<config>/`: writing the same radio and config into one `--out` twice stops, and two radios no longer meet. With `radio_folder=False` two radios meet again and the second stops, as in the eighth update.
+- A profile without `"radio"`, built by hand, passed to `generate()` stops with a message: set `profile["radio"]` or pass `radio_folder=False`. It used to write `<out>/<config>/`.
+- `generate(..., write_data=False)` replays a set in the layout it is told: a set written before this update needs `radio_folder=False`.
+- The receive SigMF annotation's `core:sample_count` is the number of samples in the file where that is below one BB60 chunk (`CHUNK_SAMPLES`, 250000), and `CHUNK_SAMPLES` otherwise. A 6-burst run reads 39150 where it read 250000; full-length runs are as before. The metadata files are not part of the stored hashes.
+- A normal run's summary reads "1 run" and "1 burst" in the singular.
+- `--no-rx-spur` is listed by `--help-advanced` and in `docs/options.md`, and drawn in `figures/signal_chain_flags.png` beside block 14.
+
+### Added
+
+- `examples/labelled_bursts.py`, an example for machine-learning users: labelled bursts of several radios, each radio with its own seed, cut at fixed slots, written in the format of the classifier-repro release's evaluation bursts, with `set.json` holding the labels and how the set was made. It does the measurement repository's builder's widening (`--widen pn=1,pa=0.7`) with the variation spec and leaves out the builder's other steps; the numbers in `docs/training_sets.md` were measured with the builder's sets, and no network has been trained on the example's output. `--tiny` runs in seconds; it prints the number of bursts and the size before it writes.
+- `analysis_scripts/README.md`: the eight scripts that run in a fresh clone, each with the command it was run with, and the four that need the raw captures.
+
+### Fixed
+
+- `wifi_reconstruction.ipynb`: the deterministic replay is checked to rounding (`err < 1e-12`), not bit for bit. Here `err` is exactly 0.0 (numpy 2.1.3); a review on Linux with numpy 1.26 and scipy 1.11 measured 7.567e-16, one rounding step against a stored model rms of 0.9988, so exact equality cannot hold across builds. The notebook was rerun; only the line the check prints changed.
+
+### Documentation
+
+- README "Output layout", its loading snippet (`out/30BF7B6/77_433`), `docs/options.md` and the `--out` help follow the new layout. `getting_started.ipynb` reads its dataset from `notebook_out/<radio>/<config>` and was rerun.
+- `docs/training_sets.md` says the builder behind `--widen` is not public and that the page's numbers were measured with its sets, and points to the example. `docs/signal_chain.md` names `--population` as the builder's.
+- README: the sample-dataset link says the generator runs without it; one line each on the example and on `analysis_scripts/README.md`.
+- The run line in the docstrings of six test files names `tests/...`, the path in this repository.
+
+### Tests
+
+- `tests/test_cli_output.py`: two radios in one `--out`; the same radio twice stops; the earlier layout, from Python and the command line, holds byte-equal files and still stops on a second radio; the default folder without `--out` has no radio folder; a profile without `"radio"` stops; replay in both layouts; the SigMF sample count; "1 run of 2 bursts"; `--no-rx-spur` in `--help-advanced` only. The other tests follow the new paths.
+- `tests/test_regression.py`: `run_hashes` reads `<out>/<radio>/<config>/`; every stored hash is unchanged.
+- `tests/test_labelled_bursts.py` (slow): the example's files, shapes and labels; the between-radio spreads; its bursts bit for bit against `synth_run` with the same seed rule and widening, with and without widening.
+- `classifier_repro/test_reproduce_classifier_table.py`: the example's `--tiny` set loads with `load_radio` and embeds to (8, 128) per radio for both inputs. It needs `torch`, like the other tests there.
 
 ## 2026-12-06 (eighth update)
 
