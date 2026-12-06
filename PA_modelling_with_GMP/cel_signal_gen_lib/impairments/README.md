@@ -13,8 +13,8 @@ Applies physical hardware imperfections and channel effects to a complex baseban
 (`np.ndarray` of complex64/128). Each function takes a signal in, returns an impaired signal out.
 They are designed to be composable — you can chain them in any order.
 
-For the physically correct ordering when building a transmitter simulation,
-see `cel_signal_gen_lib/generators/README.md`.
+The order in which this repository's generator applies its blocks is in
+[`docs/signal_chain.md`](../../../docs/signal_chain.md).
 
 ---
 
@@ -44,23 +44,6 @@ see `cel_signal_gen_lib/generators/README.md`.
 
 ---
 
-## `nonlinear.py` — PA model fitting & application
-
-Lower-level functions for fitting and applying PA behavioural models from measured data.
-Useful if you have real PA measurements and want to use them instead of the parametric models in `hardware.py`.
-
-| Function | What it does |
-|---|---|
-| `apply_saleh(signal, params)` | Apply a Saleh PA model with given parameters |
-| `apply_rapp(signal, params)` | Apply a Rapp PA model |
-| `apply_polynomial(signal, params)` | Apply a polynomial PA model |
-| `apply_gmp(signal, params)` | Apply a Generalised Memory Polynomial (GMP) model |
-| `apply_volterra(signal, params)` | Apply a Volterra series model |
-| `fit_pa_saleh(input_amp, output_amp, output_phase)` | Fit Saleh model parameters from measured I/O data |
-| `fit_pa_taylor(input_signal, output_signal)` | Fit Taylor series coefficients from measured I/O data |
-
----
-
 ## Basic usage example
 
 ```python
@@ -83,5 +66,5 @@ signal = add_pa_nonlinearity(signal, model='saleh', input_backoff_db=6.0)
 signal = add_awgn_snr(signal, desired_snr=30, rng=rng)  # 30 dB SNR
 ```
 
-> For dataset generation at scale, use `cel_signal_gen_lib/generators/` instead —
-> it handles all of this automatically with the correct physical ordering.
+> For dataset generation, use `synth_dataset.py` at the repository root, which applies
+> the fitted blocks in the order of [`docs/signal_chain.md`](../../../docs/signal_chain.md).

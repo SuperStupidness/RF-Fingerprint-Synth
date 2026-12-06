@@ -12,8 +12,10 @@ belongs to the RECEIVER, not the radios:
     0.5 at 915, 1.0-1.5 at 2400), so it rides on the BB60's oscillator.
 
 It is not a device property, so the generator's measured parameters are fitted
-on captures with it REMOVED (remove_rx_spur), and the generator does not
-produce it unless asked (--rx-spur, parameters in data/rx_spur.json).
+on captures with it REMOVED (remove_rx_spur). From the command line,
+synth_dataset.py adds it by default at 433 and 2400 MHz, and --rx-spur adds it
+at 915 MHz too; profile_from_log adds it only with rx_spur=True. Its
+parameters are in data/rx_spur.json.
 
 The phase added at capture sample n (counted from the start of the capture) is
 

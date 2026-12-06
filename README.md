@@ -37,7 +37,9 @@ python synth_dataset.py --radio 30BF7B6 --config 77_433 --dry-run
 python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 2 --bursts 6 --out ./out
 ```
 
-`--config` is `<gain>_<band MHz>`: gain 77 or 89, band 433, 915 or 2400.
+`--config` is `<gain>_<band MHz>`: gain 77 or 89, band 433, 915 or 2400. `python synth_dataset.py --list-radios` lists the radios and their configs.
+
+One `--seed` gives every radio the same phases, sampling offset, IQ imbalance and SNR, so give each radio of a set its own seed.
 
 `--dry-run` prints the profile and variation spec and writes nothing. The other options come in three groups (`python synth_dataset.py -h` lists the same groups). [`docs/options.md`](docs/options.md) describes each option.
 
@@ -59,6 +61,30 @@ out/77_433/
 ```
 
 `ground_truth.json` lets you score an estimator against the injected value.
+
+To load the quick start's output:
+
+```python
+import json
+from pathlib import Path
+
+import numpy as np
+import synth_dataset as sd                       # run from the repository folder
+
+d = Path("out/77_433")                           # the quick start's output
+cap = next((d / "run_001" / "valid").glob("capture_*.sigmf-data"))
+x = np.fromfile(cap, dtype=np.complex64)         # complex64 at sd.FS samples/s (5 MS/s)
+n = x.size // sd.BURST_SPACING                   # one slot of BURST_SPACING samples per burst
+bursts = x[:n * sd.BURST_SPACING].reshape(n, sd.BURST_SPACING)[:, :sd.BURST_LEN]
+# burst j starts near j * BURST_SPACING; the clock offset moves it, by up to about 12 samples at burst 762
+truth = json.loads((d / "ground_truth.json").read_text())      # one dict per run
+prof = json.loads((d / "profile.json").read_text())["profile"]  # the radio and config are recorded here
+print(prof["radio"], prof["config"], bursts.shape, truth[0]["snr_db"])
+```
+
+- **Run**: one capture file, holding bursts of one radio at one config with one draw of the run-level parameters. The real campaign recorded 100 runs per radio and config.
+- **Burst**: 100 preamble, 1000 QPSK data and 200 null symbols at 5 samples per symbol, 6500 samples, repeated every 6525 samples.
+- **Gain 77 and 89**: the B210's transmit gain in dB. At 89 the PA compresses and the gain-89 modulation appears; at 77 the PA is taken as linear (`b` = 0).
 
 ## Tutorials
 

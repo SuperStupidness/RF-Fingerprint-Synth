@@ -855,6 +855,18 @@ def iq_path_pair(config, radio=None):
                 s5_env=[float(x) for x in q.get("s5_env", (0.0, 0.0))], pair="fleet")
 
 
+def _radio_configs() -> dict[str, list[str]]:
+    """{radio serial: its configs as '<gain>_<band MHz>', by gain then band} from the characterisation log's
+    run keys (TX<radio>_RX<receiver>_<session>/g<gain>_<band>/run_NNN). Radios in serial order."""
+    found: dict[str, set[str]] = {}
+    for k in json.loads(_setting("LOG").read_text()):
+        parts = k.split("/")
+        m = re.match(r"TX(\w+?)_RX", parts[0])
+        if len(parts) == 3 and m:
+            found.setdefault(m.group(1), set()).add(parts[1].lstrip("g"))
+    return {r: sorted(c, key=lambda s: tuple(int(v) for v in s.split("_"))) for r, c in sorted(found.items())}
+
+
 def profile_from_log(radio, config="77_433", radial_filler=False,
                      pa_gain_min=PA_GAIN_MIN,
                      pn_level_mode="auto", continuous_pn=True, rx_spur=False,
@@ -901,6 +913,13 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
             and re.match(rf"TX{radio}_RX", k.split("/")[0])
             and (_subset is None or k.split("/")[2] in _subset)]
     if not rows:
+        _known = _radio_configs()
+        if radio not in _known:
+            raise SystemExit(f"no radio {radio} in {_setting('LOG').name}. Radios ({len(_known)}): "
+                             f"{', '.join(_known)}. python synth_dataset.py --list-radios lists each with its configs")
+        if cfg_dir not in _known[radio]:
+            raise SystemExit(f"no config {cfg_dir} for {radio}. Configs are <gain>_<band MHz>: "
+                             f"{', '.join(_known[radio])}")
         raise SystemExit(f"no runs for {radio} / {cfg_key} in {_setting('LOG').name}")
     # ── one session, never a pool ───────────────────────────────────────────
     # Pooling a radio's sessions reads the between-session difference as
@@ -2583,20 +2602,29 @@ def main(argv=None):
                     "device profile plus a run-to-run variation spec.")
     H = argparse.SUPPRESS
     g = ap.add_argument_group("basics")
-    g.add_argument("--radio", default="30BF7B6")
-    g.add_argument("--config", default="77_433", help="<gain>_<band MHz>, e.g. 89_433")
-    g.add_argument("--runs", type=int, default=50)
-    g.add_argument("--bursts", type=int, default=762)
-    g.add_argument("--seed", type=int, default=0)
-    g.add_argument("--out", default=None, help="output sweep directory")
+    g.add_argument("--radio", default="30BF7B6",
+                   help="serial of a measured radio (default 30BF7B6); --list-radios lists them")
+    g.add_argument("--config", default="77_433", help="<gain>_<band MHz>, e.g. 89_433 (default 77_433)")
+    g.add_argument("--runs", type=int, default=50, help="runs to write, one capture file each (default 50)")
+    g.add_argument("--bursts", type=int, default=762, help="bursts per run (default 762, as in a real capture)")
+    g.add_argument("--seed", type=int, default=0,
+                   help="seed of the random draws (default 0). One seed gives every radio the same phases, sampling "
+                        "offset, IQ imbalance and SNR, so give each radio of a set its own seed")
+    g.add_argument("--out", default=None,
+                   help="output folder; the runs, profile.json and ground_truth.json go in <out>/<config>/. A "
+                        "relative path is taken from the folder of synth_dataset.py (default "
+                        "New_captures/4QAM_<radio>syn_sweep_<UTC date>_<time>_syn)")
     g.add_argument("--dry-run", action="store_true",
                    help="print the profile and variation spec, write nothing")
+    g.add_argument("--list-radios", action="store_true",
+                   help="list the radios and the configs each has, then exit; other options are ignored")
 
     g = ap.add_argument_group("variation (what is per radio, what comes from the fleet)")
     g.add_argument("--per-radio-nuisance", action="store_true",
-                   help="ISI taps, IQ imbalance, RX DC and SNR per radio at the measured spread, CFO at its "
-                        "measured spread. Default (fingerprint-only): those drawn from the fleet, SNR extended "
-                        "lower, CFO spread widened by the drift measured over a session")
+                   help="every impairment at this radio's own measured spread in place of the fleet's (ISI shift, "
+                        "IQ imbalance, receiver DC, SNR, carrier-offset spread), with the radio's own phase-noise "
+                        "curve and burst-transient level. Default (fingerprint-only): those drawn from the fleet, SNR "
+                        "extended lower, CFO spread widened by the drift measured over a session")
     g.add_argument("--per-radio-pn", action="store_const", const=True, default=None,
                    help="this radio's own phase-noise curve. Default: the fleet's median curve for the config, "
                         "except at 89_2400 for the five radios with fast phase noise (pn_curves.json "
@@ -2622,9 +2650,9 @@ def main(argv=None):
     # earlier default (before 2026-11-18): no receiver spur unless --rx-spur
     g.add_argument("--no-rx-spur", dest="rx_spur", action="store_const", const=False, help=H)
     g.add_argument("--channel", default=None,
-                   help="a propagation channel from a tap bank in data/channels "
-                        "(e.g. tdla_300ns, tdld_30ns, mix; Sionna 3GPP TDL at 5 MS/s, made by "
-                        "make_channel_bank.py). One realisation per run; SNR as set. Off = no channel")
+                   help="a propagation channel from a tap bank shipped in data/channels (e.g. tdla_300ns, "
+                        "tdld_30ns, mix; 3GPP TDL at 5 MS/s). One realisation per run; SNR as set. Off = no channel. "
+                        "Sionna is needed only to make new banks (make_channel_bank.py)")
     g.add_argument("--channel-per-burst", action="store_true",
                    help="with --channel: a new realisation every burst (block fading)")
     g.add_argument("--channel-fade", action="store_true",
@@ -2707,7 +2735,16 @@ def main(argv=None):
                "--raw-taps", "--full-transient", "--fleet-pa-mod-size", "--no-pa-mod-2400", "--rx-tail-fir",
                "--zero-gap", "--pn-nyquist-half"):
         ap.add_argument(_f, action="store_true", help=H)
+    if not (sys.argv[1:] if argv is None else argv):
+        ap.print_usage(sys.stderr)
+        ap.exit(2, "\nno options given, nothing written. Quick start:\n"
+                   "  python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 2 --bursts 6 --out ./out\n"
+                   "-h lists the options; --list-radios lists the radios and their configs.\n")
     a = ap.parse_args(argv)
+    if a.list_radios:
+        for _r, _cfgs in _radio_configs().items():
+            print(f"{_r}  {' '.join(_cfgs)}")
+        return
     if (a.channel_per_burst or a.channel_fade) and not a.channel:
         ap.error("--channel-per-burst / --channel-fade need --channel")
 
@@ -2751,7 +2788,7 @@ def main(argv=None):
     print(f"\nwriting -> {out}")
     root = generate(prof, var, a.runs, a.bursts, out, seed=a.seed)
     print(f"\nwrote {a.runs} runs -> {root}")
-    print(f"profile + ground truth -> {root.parent}")
+    print(f"profile + ground truth -> {root}")
 
 
 if __name__ == "__main__":

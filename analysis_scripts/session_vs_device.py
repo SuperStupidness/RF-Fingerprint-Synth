@@ -234,6 +234,7 @@ if __name__ == "__main__":
                   f"{np.sqrt(out['session']):>11.4g}"
                   f"{np.sqrt(out['run']):>11.4g}{flag}")
         print()
+    (BASE / "scratchpad").mkdir(exist_ok=True)
     np.save(BASE / "scratchpad" / "session_vs_device.npy",
             np.array([{k: {kk: vv for kk, vv in v.items()} for k, v in res.items()}],
                      dtype=object))

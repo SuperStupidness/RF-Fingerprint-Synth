@@ -30,3 +30,6 @@ notebook_out/
 
 # notebook scratch
 my_radio.json
+
+# analysis_scripts/session_vs_device.py output
+scratchpad/

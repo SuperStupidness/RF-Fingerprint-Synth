@@ -36,6 +36,33 @@ The options add up: output from before an earlier date also needs every option d
 
 Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured. From 2026-12-06 `--leak-before-pa` changes nothing on its own: the leak enters the PA by default. It still stops with `--leak-after-pa`, and where the PA is not the cubic.
 
+## 2026-12-06 (seventh update)
+
+Fixes from a review of the repository as a new user meets it. No generated sample changes: every stored regression case is unchanged. Printed text, messages and help change.
+
+### Changed
+
+- `python synth_dataset.py` with no options at all prints its usage and the quick start and stops with exit code 2. It used to write 50 runs of 762 bursts, about 2 GB, into `New_captures/`. Any call with options behaves as before.
+- `--list-radios` lists the radios and the configs each has, from the characterisation log in use, then exits; other options are ignored.
+- A radio or a config that is not in the characterisation log stops with its own message, which lists the valid radios or that radio's configs. It used to stop with "no runs for ...".
+
+### Fixed
+
+- The last printed line names the folder that holds `profile.json` and `ground_truth.json`, `<out>/<config>`. It named `<out>`.
+- `analysis_scripts/session_vs_device.py` makes its `scratchpad/` folder before saving, so it runs to the end in a fresh clone; `.gitignore` lists the folder.
+
+### Documentation
+
+- `-h`: help text and defaults for `--radio`, `--config`, `--runs`, `--bursts`, `--seed` and `--out`. The `--seed` text says that one seed gives every radio the same phases, sampling offset, IQ imbalance and SNR, so each radio of a set needs its own seed; the README and `docs/options.md` say it too. The `--out` text says where a relative path is taken from. `--per-radio-nuisance` lists what it sets per radio as `docs/options.md` does, the phase-noise curve and the transient level included. `--channel` says the banks ship in `data/channels` and Sionna is needed only to make new ones.
+- README, "Output layout": a few lines of Python that load the quick start's capture, cut it into bursts and read the ground truth and the profile, and one line each on what a run, a burst and gain 77 against 89 are.
+- `getting_started.ipynb`: the contents list follows the six headings. The run-to-run cell plots the reference oscillator as this spec draws it (`phi` = 0, a fresh draw each run) beside a copy with `phi` = 0.9 at the same spread, which wanders; it was titled "AR(1), wanders" while showing independent draws. The notebook was rerun: its stored outputs dated from before the fourth update of 2026-12-06, and the profile key count, the spur line of the printed table and the burst and constellation figures change with it.
+- `rx_spur.py`: its docstring states the present defaults (on at 433 and 2400 MHz on the command line, off unless asked in `profile_from_log`).
+- `PA_modelling_with_GMP/cel_signal_gen_lib/impairments/README.md` no longer refers to `nonlinear.py` and `generators/`, which are not part of this repository.
+
+### Tests
+
+- `tests/test_new_user.py`: the last printed line, the call without options (in process, and from the command line in the full suite), the two messages, `--config g77_433`, `--list-radios` alone and with other options, the help text, one seed for two radios (the seven fields equal, the ISI shift not), and the README's Python block run as written on the quick start's output.
+
 ## 2026-12-06 (sixth update)
 
 Fixes from a code review of the fourth and fifth updates. At every stored regression case the transmitted and received IQ and the ground truth are unchanged. `profile.json` changes at gain 77 only, where it gains `iq_inverse_cal` and `leak_before_pa` (with `--per-radio-iq-phase`, `leak_before_pa` only).
