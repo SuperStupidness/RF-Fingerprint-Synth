@@ -15,6 +15,7 @@ Sample dataset (optional; the generator runs without it; full set pending a stor
 | This page | Install, quickstart, the signal chain in brief, results, known limitations. |
 | [`docs/options.md`](docs/options.md) | Every command-line option. |
 | [`docs/signal_chain.md`](docs/signal_chain.md) | The model of each block, the data files, the parameter count and the variation kinds. |
+| [`docs/transmitter_frame.md`](docs/transmitter_frame.md) | Why the LO leak, the IQ image and the gain-89 swing turn at one, two and four times the same rate. |
 | [`docs/training_sets.md`](docs/training_sets.md) | Which options bring the twins closest to real captures, and what they do to networks trained on twins. |
 | [`classifier_repro/README.md`](classifier_repro/README.md) | The setup, limits, files and steps behind the radio identification table. |
 | [`analysis_scripts/README.md`](analysis_scripts/README.md) | Which analysis scripts run in a clone, and the four that need the raw captures. |

@@ -568,6 +568,65 @@ MATCH_CAPTURES = {
 MATCH_FLAGS = {"pa_quintic": "--pa-quintic", "pa_77": "--pa-gain77", "per_radio_pn": "--per-radio-pn",
                "pn_far": "--pn-far", "leak_cal": "--leak-tail-cal", "leak_phase": "--leak-phase"}
 
+# --leak-lattice: the configs where the leak's link to the swing passed (review/leakiq, table version 2, 2026-12-08).
+# 77_2400 is measured but left out: its groups do not sit on the one-step lattice and its link is the weakest
+LEAK_LATTICE_CONFIGS = ("89_433", "77_433", "89_915", "77_915", "89_2400")
+
+# --hw-frame: UHD tunes the B2x0's AD9361 TX synthesiser by fractional-N (reference 80 MHz, modulus 8388593) and the
+# FPGA's DUC shifts the samples by what the synthesiser misses, so the data sits on the requested frequency and the LO,
+# with its leak, sits f_d below it (UHD ad9361_device.cpp _tune_helper; multi_usrp.cpp, dsp = actual_rf - requested).
+# UHD up to 4.9 truncates the fraction, 4.10 and later round it (std::lround). The DUC's frequency is a 32-bit word at
+# the tick rate, lround(f / tick 2^32) (dsp_core_utils.hpp); at 5 MS/s with one channel the tick is 5 MS/s x 2^3 =
+# 40 MHz (ad936x_manager get_auto_tick_rate)
+UHD_TX_FREF_HZ, UHD_TX_MODULUS, UHD_TICK_HZ = 80e6, 8388593, 40e6
+
+# --inburst-leak: the window of each burst that carries the in-burst leak term, in burst samples: the whole non-zero
+# burst, constant over [INBURST_EDGE, DATA_END), with raised-cosine edges of INBURST_EDGE samples over its first samples
+# and over [DATA_END, DATA_END + INBURST_EDGE), so the DC changes where the signal starts and stops (review, 2026-12-09).
+# Only the data portion is measured on real captures; the preamble's in-burst DC is not
+INBURST_EDGE = 40
+INBURST_GATE = (0, DATA_END + INBURST_EDGE)
+
+# --hw-swing: eta per config where the swing follows the PA's compression, against the generator's own PA cubic:
+# 3 x the median over the 24 radios of data/swing_kap_table.json of |kap| / |b + 1.5 b5 m4|, b and b5 from each
+# radio's profile (2026-12-09; the table's own eta, against the review fit's cubic, is 0.688 and 0.473)
+HW_SWING_ETA = {"89_433": 0.7396, "89_915": 0.3944}
+# --hw-swing: the breathing of the compression curve, the 4x swing of the six-column fit's t|t|^2 and t|t|^4 columns
+# (with conj(t)^3 in the fit), as ratios to the conj(t)^3 term: (size, angle deg) for each column, the vector mean over
+# July's 24 radios of each radio's least-squares ratio over its runs (review/hwframe/swing_ratio2.out, from the runs of
+# data/swing_kap_table.json; R 0.84-1.00 over the radios). Left out at 77_433, where it is not coherent (R 0.70, 0.53)
+HW_SWING_BREATH = {"89_433": ((0.579, 175.1), (0.379, -3.0)), "89_915": ((0.457, 177.5), (0.111, -6.8)),
+                   "89_2400": ((1.926, 43.9), (1.188, -138.0)), "77_915": ((0.539, 105.8), (0.346, -73.8)),
+                   "77_2400": ((0.977, 19.5), (0.583, -160.3))}
+
+
+def uhd_tx_shift_hz(fc_hz: float, rounding: str = "truncate", tick_hz: float | None = UHD_TICK_HZ) -> float:
+    """f_d (Hz) for a B2x0 tuned to fc_hz: the shift the DUC applies to the samples against the LO, which is the
+    synthesiser's remainder (requested - actual LO) on the DUC's 32-bit frequency word at tick_hz (None: the remainder
+    itself). The leak, on the LO, sits at -f_d from the data. rounding 'truncate' = UHD up to 4.9, 'round' = UHD 4.10 and
+    later. 433.92 / 915 / 2450 MHz, truncated, 40 MHz tick: +0.540167 / +0.596046 / +1.192093 Hz (words 58 / 64 / 128);
+    the real leak offsets are -0.540112 / -0.596205 / -1.192507 Hz."""
+    for i in range(7):
+        div = 2 << i
+        vco = fc_hz * div
+        if 6e9 <= vco <= 12e9:
+            break
+    else:
+        raise ValueError(f"uhd_tx_shift_hz: no VCO divider puts {fc_hz} Hz in 6-12 GHz")
+    nint = int(vco / UHD_TX_FREF_HZ)
+    x = (vco / UHD_TX_FREF_HZ - nint) * UHD_TX_MODULUS
+    if rounding == "truncate":
+        nfrac = int(x)
+    elif rounding == "round":
+        nfrac = int(np.floor(x + 0.5))
+    else:
+        raise ValueError(f"uhd_tx_shift_hz: rounding {rounding!r}, not 'truncate' or 'round'")
+    rem = fc_hz - UHD_TX_FREF_HZ * (nint + nfrac / UHD_TX_MODULUS) / div
+    if tick_hz is None:
+        return rem
+    w = rem / tick_hz * 2.0 ** 32                              # std::lround: half away from zero
+    return float(np.sign(w) * np.floor(abs(w) + 0.5)) * tick_hz / 2.0 ** 32
+
 
 # ── TX LO leakage and precise CFO, per run (default; --old-leakage) ──────────
 # Re-measured leakage level and frequency (remeasure_lo_leakage.py): the tone
@@ -883,7 +942,9 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
                      channel_fade=False, iq_path_cubic=None, zero_gap=False, match_captures=False,
                      pn_sample_rate=False, pn_nyquist_half=False, static_swing=False,
                      per_radio_iq_phase=False, iq_before_pa=False, iq_at_modulator=False,
-                     leak_before_pa=False, iq_after_pa=False, leak_after_pa=False, old_pn_level=False):
+                     leak_before_pa=False, iq_after_pa=False, leak_after_pa=False, old_pn_level=False,
+                     leak_lattice=False, no_rx_dc=False, hw_frame=False, inburst_leak=False, leak_pn=False,
+                     hw_image=False, hw_swing=False):
     """Device profile + variation spec for one radio/config.
 
     Run-level values come from the characterisation log, waveform-level fits
@@ -1421,7 +1482,298 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
         prof["leak_before_pa"] = True
     if old_pn_level:
         prof["old_pn_level"] = True
+    # --leak-lattice: the run's leak from the radio's measured groups, turned by the run's clock (_leak_lattice).
+    # Key absent when off.
+    if leak_lattice:
+        prof["leak_lattice"] = _leak_lattice(radio, cfg_dir, prof, old_leakage)
+        if leak_cal or leak_phase:
+            print("  --leak-lattice sets each run's leak level and angle: --leak-tail-cal and --leak-phase have no effect")
+    # --no-rx-dc: the real captures hold no receiver DC (433 MHz under -96 dB re the data, 915 and 2400 MHz under -77,
+    # review/leakiq). The run's draw is kept, so no other draw moves. Key absent when off.
+    if no_rx_dc:
+        prof["no_rx_dc"] = True
+        prof["rx_dc_frac"] = 0.0
+    # --hw-frame: one clock for the terms fixed in the transmitter's I/Q frame (_hw_frame). Key absent when off.
+    if hw_frame:
+        prof["hw_frame"] = _hw_frame(prof, cfg_dir, random_pa_mod_phase, old_leakage)
+    # --inburst-leak: the leak under the burst from its own per-radio table (_inburst_leak). Key absent when off.
+    if inburst_leak:
+        prof["inburst_leak"] = _inburst_leak(radio, cfg_dir, prof)
+    # --leak-pn: the leak takes the burst's phase noise (it is the LO); the run's continuous process carries it through
+    # the gaps. Key absent when off.
+    if leak_pn:
+        if not prof.get("pn_continuous"):
+            raise SystemExit("--leak-pn takes the run's continuous phase noise into the gaps; not with --per-burst-pn")
+        prof["leak_pn"] = True
+    # --hw-image: the image at the modulator, turning at twice the leak's rate, from its own table (_hw_image), in place
+    # of the carrier-frame IQ block. Key absent when off.
+    if hw_image:
+        if iq_after_pa or iq_before_pa or iq_at_modulator or per_radio_iq_phase:
+            raise SystemExit("--hw-image replaces the IQ block; not with --iq-after-pa, --iq-before-pa, "
+                             "--iq-at-modulator or --per-radio-iq-phase")
+        prof["hw_image"] = _hw_image(radio, cfg_dir, prof)
+    # --hw-swing: the swing in the transmitter's I/Q frame, a conj(s)^3 term (the PA's compression on a switched
+    # mixer's output) and the breathing of the compression curve, with the run's clock (_hw_swing). Key absent when off.
+    if hw_swing:
+        if not hw_frame:
+            raise SystemExit("--hw-swing turns the swing in the transmitter's I/Q frame; add --hw-frame")
+        if pa_mod_full or pa_mod_shaped or static_swing:
+            raise SystemExit("--hw-swing replaces the gain-89 modulation; not with --pa-mod-full, --pa-mod-shaped or "
+                             "--static-swing")
+        prof["hw_swing"] = _hw_swing(cfg_dir, prof)
     return prof, var
+
+
+def _hw_swing(cfg_dir: str, prof: dict) -> dict:
+    """--hw-swing: the gain-89 swing (and the gain-77 one) with the run's clock, in two measured parts (July, review
+    2026-12-09), each as the six-column burst fit reads it at the run's first burst and turning at four times the
+    leak's rate:
+    - the conj(t)^3 term, size e^(j (angle + 4a)), a the --leak-lattice axis angle (data/swing_kap_table.json). Where
+      the PA compresses (89_433, 89_915) size = eta / 3 x |b + 1.5 b5 m4| of the run's own PA (HW_SWING_ETA): the PA's
+      squeeze on a switched mixer's output, which gives 1/3 for ideal square waves. Elsewhere the fleet's floor, which
+      does not follow the cubic. At 89_433 the term keeps the I/Q-path block's waveform (envelope term and
+      counter-turning pair); elsewhere conj(s)^3 alone.
+    - a breathing of the compression curve, beta1 |s|^2 s + beta2 |s|^4 s, sized so the six-column fit's t|t|^2 and
+      t|t|^4 columns swing at the measured ratios to the conj(t)^3 term (HW_SWING_BREATH), at every gain-89 config and
+      77_915; on real captures the two swing in opposite directions. At 77_433 the real one is not coherent and is
+      left out.
+    At 89_433 the gain-89 modulation routes are off; at 89_915 and 89_2400 the gain-step route keeps its data gain step
+    and tap swings, set with the term and the breathing by one joint solve at the first burst (what they leave of the
+    measured values). Needs --leak-lattice and --hw-frame."""
+    if "leak_lattice" not in prof:
+        raise SystemExit("--hw-swing turns the swing with the run's --leak-lattice clock; add --leak-lattice")
+    f = _opt_in_json("swing_kap_table.json", "--hw-swing")["fleet"][cfg_dir]
+    out = {"angle": float(np.deg2rad(f["angle_deg"])), "no_route": cfg_dir == "89_433",
+           "wave": prof.get("iq_path_cubic") or {"c3": [1.0, 0.0], "c3_env": [0.0, 0.0], "s5": [0.0, 0.0],
+                                                 "s5_env": [0.0, 0.0]},
+           "breath": ([[r, float(np.deg2rad(a))] for r, a in HW_SWING_BREATH[cfg_dir]]
+                      if cfg_dir in HW_SWING_BREATH else None)}
+    if cfg_dir in HW_SWING_ETA:
+        out["eta"] = HW_SWING_ETA[cfg_dir]
+    else:
+        out["size"] = float(10 ** (f["median_db"] / 20))
+    return out
+
+
+def _hw_image(radio: str, cfg_dir: str, prof: dict) -> dict:
+    """--hw-image: the run's IQ image as the burst fit reads it (the conj(t) column over c0; six columns at gain 89,
+    four at gain 77), (re + j im) e^(j 2a) at the run's first burst plus a per-run scatter at sd_excess per axis
+    (data/iq_image_table.json, July). a is the --leak-lattice axis angle, so the image turns with the run's clock at
+    twice the leak's rate. Built at the modulator, before the LO's phases and the PA: the IQ imbalance is in the I/Q
+    paths and the mixer. On real captures nothing of the image stays fixed against the carrier from run to run.
+    Needs --leak-lattice."""
+    if "leak_lattice" not in prof:
+        raise SystemExit("--hw-image turns the image with the run's --leak-lattice clock; add --leak-lattice")
+    d = _opt_in_json("iq_image_table.json", "--hw-image")
+    if radio not in d["configs"].get(cfg_dir, {}):
+        raise SystemExit(f"--hw-image: {radio} is not in data/iq_image_table.json for {cfg_dir} (the July radios only)")
+    r = d["configs"][cfg_dir][radio]
+    return {"z": [1e-3 * r["re"], 1e-3 * r["im"]], "sd": 1e-3 * r["sd_excess"]}
+
+
+def _inburst_leak(radio: str, cfg_dir: str, prof: dict) -> dict:
+    """--inburst-leak: the leak under the burst, as the burst fit over the data portion reads it (the constant column
+    in units of the data rms, in the carrier's phase at the run start: the constant over c0 times |c0|, the units of
+    the lattice table) = (K + slope z) e^(j a) + scatter, z and a the run's --leak-lattice draw
+    (data/inburst_dc_table.json, July). K is per radio, the slope per config; the scatter is drawn per run, per axis, at
+    the table's sd_excess (the spread with the fit's and the clock's noise taken off). The slope is a property of the
+    runs (runs with a larger tail vector read a larger in-burst DC), not a stated mechanism. On real captures the
+    in-burst leak moves 0.2-0.3 of the tail's converter step. The term is applied over the whole burst (INBURST_GATE);
+    the data portion only is measured on real captures. Needs --leak-lattice."""
+    if "leak_lattice" not in prof:
+        raise SystemExit("--inburst-leak sets the leak under the burst from the run's --leak-lattice draw; add --leak-lattice")
+    d = _opt_in_json("inburst_dc_table.json", "--inburst-leak")
+    if radio not in d["configs"].get(cfg_dir, {}):
+        raise SystemExit(f"--inburst-leak: {radio} is not in data/inburst_dc_table.json for {cfg_dir} (the July radios only)")
+    r, s = d["configs"][cfg_dir][radio], d["slope"][cfg_dir]
+    return {"K": [1e-3 * r["re"], 1e-3 * r["im"]], "slope": [s["re"], s["im"]], "sd": 1e-3 * r["sd_excess"],
+            "six": cfg_dir.startswith("89")}
+
+
+def _leak_lattice(radio: str, cfg_dir: str, prof: dict, old_leakage: bool) -> dict:
+    """--leak-lattice: the radio's leak groups from data/leak_lattice_table.json (July). The run's leak in the carrier
+    frame at the run start is z e^(j a): z = one group's centre (picked with its weight) plus its scatter inside the
+    group, a = (P + q0) / 4, P the run's clock. At gain 89 P is the phase of the swing as the burst fit reads it
+    (c1 / c0), taken within pi of the run's drawn start phase; at gain 77, which has no swing here, P is drawn around
+    the fleet's start phase. Lengths in amplitude ratio to the data rms, angles in rad."""
+    if cfg_dir not in LEAK_LATTICE_CONFIGS:
+        raise SystemExit(f"--leak-lattice: passed at {', '.join(LEAK_LATTICE_CONFIGS)} only; not at {cfg_dir}")
+    if old_leakage:
+        raise SystemExit("--leak-lattice needs the leak tone at its offset from the carrier; not with --old-leakage")
+    _full = prof["pa_mod_inband"] or prof["pa_mod_broadband"] or prof["pa_mod_shaped"]
+    if cfg_dir.startswith("89") and (not prof["pa_mod_enabled"] or _full):
+        raise SystemExit(f"--leak-lattice at {cfg_dir} takes the run's clock from the gain-89 swing; not with "
+                         f"--no-gain89-mod, --pa-mod-full or --pa-mod-shaped")
+    if cfg_dir.startswith("77") and prof["pa_mod_enabled"]:
+        raise SystemExit(f"--leak-lattice at {cfg_dir}: not with --pa-mod-full or --pa-mod-shaped (the gain step "
+                         f"there would turn the carrier after the leak is set)")
+    d = _opt_in_json("leak_lattice_table.json", "--leak-lattice")
+    e = d["configs"][cfg_dir].get(radio)
+    if e is None:
+        raise SystemExit(f"--leak-lattice: {radio} is not in data/leak_lattice_table.json "
+                         f"({len(d['configs'][cfg_dir])} July radios at {cfg_dir})")
+    w = np.array([g["w"] for g in e["groups"]], float)
+    out = {"q0_rad": float(np.deg2rad(d["q0_deg"][cfg_dir])),
+           "w": (w / w.sum()).tolist(),
+           "centre": [[1e-3 * g["re"], 1e-3 * g["im"]] for g in e["groups"]],
+           "sd": [[1e-3 * g["sd_along"], 1e-3 * g["sd_across"]] for g in e["groups"]]}
+    if cfg_dir.startswith("89"):
+        # the read swing sits near the run's drawn start phase, turned on the gain-step route by the cubic swing's
+        # direction (b_swing); on the I/Q-path route by nothing
+        bs = prof["pa_mod"].get("b_swing") if prof.get("pa_mod_swing") and "iq_path_cubic" not in prof else None
+        out.update(clock=None, swing_h_rad=float(np.angle(complex(*bs))) if bs else 0.0)
+    else:
+        # the start phase is the capture's, not the radio's: drawn around the fleet's (the median over the table's
+        # radios) with the run-to-run spread inside a session
+        sp = np.deg2rad([v["swing_phase_deg"] for v in d["configs"][cfg_dir].values()])
+        cm = np.angle(np.mean(np.exp(1j * sp)))
+        out["clock"] = [float(cm + np.median(np.angle(np.exp(1j * (sp - cm))))),
+                        float(np.deg2rad(d["p_sd_deg"][cfg_dir]))]
+    return out
+
+
+def _hw_frame(prof: dict, cfg_dir: str, random_pa_mod_phase: bool, old_leakage: bool) -> dict:
+    """--hw-frame: the samples turn at +f_d against the transmitter's I/Q frame (uhd_tx_shift_hz), so every term fixed
+    in that frame turns against the data from one clock: the leak at -f_d and the gain-89 swing at -4 f_d. The run's
+    clock is its capture delay tau (seconds), drawn per run; the swing starts at swing_phase_rad - 8 pi f_d tau and, with
+    --leak-lattice, the gain-77 clock at the table's median - 8 pi f_d tau. tau's spread is the config's measured
+    swing start spread over 8 pi f_d (pa_gain_mod.json phase_sd_rad: about 31-36 ms at every config); uniform over
+    one leak turn with --random-pa-mod-phase. Sets the leak offset and the swing rate from f_d."""
+    if old_leakage:
+        raise SystemExit("--hw-frame turns the leak at -f_d; not with --old-leakage")
+    pm = _pa_mod_params(cfg_dir)
+    if pm is None or "phase_rad" not in pm:
+        raise SystemExit(f"--hw-frame: no measured swing start for {cfg_dir} in pa_gain_mod.json")
+    f_d = uhd_tx_shift_hz(prof["fc_hz"])
+    prof["lo_leak_offset_hz"] = -f_d
+    if prof["pa_mod_enabled"]:
+        prof["pa_mod"]["freq_hz"] = -4 * f_d
+    return {"f_d_hz": f_d, "uhd_rounding": "truncate (UHD up to 4.9)", "swing_phase_rad": pm["phase_rad"],
+            "tau_sd_s": pm["phase_sd_rad"] / (8 * np.pi * f_d), "tau_uniform": bool(random_pa_mod_phase)}
+
+
+def _burst_fit_c0_dc(ys: np.ndarray, t: np.ndarray, six: bool) -> tuple[np.ndarray, np.ndarray]:
+    """(c0, constant) of each row of ys (k, BURST_LEN) over the data portion, from the in-burst table's fit: at gain 89
+    six columns t, t|t|^2, t|t|^4, t*, 1, t*^3; at gain 77 the four of _burst_ls (t, t|t|^2, t*, 1)."""
+    s = t[DATA_START:DATA_END].astype(complex)
+    a2 = np.abs(s) ** 2
+    cols = ([s, s * a2, s * a2 ** 2, np.conj(s), np.ones(len(s)), np.conj(s) ** 3] if six
+            else [s, s * a2, np.conj(s), np.ones(len(s))])
+    c = np.linalg.lstsq(np.stack(cols, 1), np.asarray(ys)[:, DATA_START:DATA_END].T, rcond=None)[0]
+    return c[0], c[4 if six else 3]
+
+
+def _burst_fit_cols6(ys: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """The six-column burst fit of each row of ys over the data portion: coefficients (6, k) of t, t|t|^2, t|t|^4,
+    t*, 1, t*^3 (the fit of review/hwframe at gain 89, and of the swing table at every config)."""
+    s = t[DATA_START:DATA_END].astype(complex)
+    a2 = np.abs(s) ** 2
+    X = np.stack([s, s * a2, s * a2 ** 2, np.conj(s), np.ones(len(s)), np.conj(s) ** 3], 1)
+    return np.linalg.lstsq(X, np.asarray(ys)[:, DATA_START:DATA_END].T, rcond=None)[0]
+
+
+def _inburst_delta(b: np.ndarray, u: np.ndarray, t: np.ndarray, target: complex, six: bool, s0: complex) -> complex:
+    """The size delta of the unit term u that makes the turning part of _burst_fit_c0_dc's constant read target on
+    b + delta u, in the tables' units (the constant over c0 times |c0|: units of the data rms, in the carrier's phase).
+    s0 is the constant of the same burst without the leak (its carrier-fixed part, which does not turn). With kap, lam
+    the fit's constant and c0 of u and C, c0 those of b: (C - s0) + delta kap = target (c0 + delta lam) / g,
+    g = |c0 + delta lam|, solved with g fixed and g updated (lam, the unit term's c0, is small: a few passes reach
+    rounding)."""
+    (cn, lam), (C, kap) = _burst_fit_c0_dc(np.array([b, u]), t, six)
+    g = abs(cn)
+    for _ in range(4):
+        d = (target * cn / g - (C - s0)) / (kap - target * lam / g)
+        g = abs(cn + d * lam)
+    return complex(d)
+
+
+def _inburst_gate() -> np.ndarray:
+    """INBURST_GATE as a (BURST_LEN,) weight with raised-cosine edges of INBURST_EDGE samples."""
+    g = np.zeros(BURST_LEN)
+    a, b = INBURST_GATE
+    g[a:b] = 1.0
+    ramp = 0.5 - 0.5 * np.cos(np.pi * (np.arange(INBURST_EDGE) + 0.5) / INBURST_EDGE)
+    g[a:a + INBURST_EDGE] = ramp
+    g[b - INBURST_EDGE:b] = ramp[::-1]
+    return g
+
+
+def _burst_ls(ys: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """Least-squares coefficients (c0, c1, c2, c3) of each row of ys (k, BURST_LEN) on c0 t + c1 t|t|^2 + c2 t* + c3
+    over the data portion: the burst fit of review/leakiq/leak_joint.py, c0 the carrier gain. Returns (4, k)."""
+    s = t[DATA_START:DATA_END].astype(complex)
+    X = np.stack([s, s * np.abs(s) ** 2, np.conj(s), np.ones(len(s))], 1)
+    return np.linalg.lstsq(X, np.asarray(ys)[:, DATA_START:DATA_END].T, rcond=None)[0]
+
+
+def _iq_path_wave(kap, src, phi, iqc, pa_par, pa_in, taps, lags, set_phase, rip_fir, s5=True):
+    """One burst's I/Q-path compression product (block 7 at 89_433), before the burst's normalisation: kap conj(s)^3
+    (with its envelope term) and, unless s5 is False, the counter-rotating conj(kap) s^5 pair, carried through the
+    same linear steps as the burst. The I/Q paths are at baseband, before the mixer, so the LO phase phi (phase noise
+    and the burst transient's phase) multiplies the product and the signal alike: built from src without it, then
+    rotated."""
+    rpn = np.exp(1j * phi) if phi is not None else None
+    s0 = src * np.conj(rpn) if rpn is not None else src
+    a2s = np.abs(s0) ** 2
+    c3 = s0.conj() ** 3
+    v = kap * (complex(*iqc["c3"]) * c3 + complex(*iqc["c3_env"]) * a2s * c3)
+    if s5:
+        v = v + np.conj(kap) * (complex(*iqc["s5"]) + complex(*iqc.get("s5_env", (0.0, 0.0))) * a2s) * s0 ** 5
+    if rpn is not None:
+        v = v * rpn
+    # the same output gain as the compressed burst: _pa rescales its output to the input's data power, i.e.
+    # divides the raw compressed burst by its rms (~0.76 at |b| 0.19)
+    if pa_par["kind"] == "cubic":
+        a2 = np.abs(pa_in[DATA_START:DATA_END]) ** 2
+        raw = pa_in[DATA_START:DATA_END] * (1 + complex(pa_par["b_re"], pa_par["b_im"]) * a2 + pa_par["b5"] * a2 ** 2)
+        v = v * np.sqrt(np.mean(a2) / np.mean(np.abs(raw) ** 2))
+    v = _isi_wave(v, taps, lags)
+    if set_phase is not None:
+        v = v * set_phase
+    if rip_fir is not None:
+        v = np.convolve(v, rip_fir, mode="same")
+    return v
+
+
+def _swing_chain(b, pa_in, pa_par, rot, prof, iq_route, inband, taps, lags, set_phase, rip_fir):
+    """Blocks 7-10 on the PA output b, before the burst's normalisation: the gain-step route's swings at the
+    modulation phasor rot (the cubic, the in-band swing of --pa-mod-full, the taps), then the ISI, settling and
+    ripple. rot None or iq_route: the cubic does not swing here."""
+    if rot is not None and "b" in _PA_MOD_MODE and not iq_route:
+        # the cubic modulated per burst, on the data portion only (the real
+        # preamble barely carries it), contributing only its shape: its mean
+        # complex gain is projected out, since the gain step below already
+        # carries the whole measured line
+        _db = (complex(*prof["pa_mod"]["b_swing"]) if prof.get("pa_mod_swing")
+               else prof["pa_mod"]["b_amp"]) * rot
+        _bm = _pa(pa_in, dict(pa_par, b_re=pa_par["b_re"] + _db.real, b_im=pa_par["b_im"] + _db.imag))[DATA_START:]
+        b = b.copy()
+        b[DATA_START:] = _bm * (np.vdot(_bm, b[DATA_START:]) / np.vdot(_bm, _bm))
+    if inband is not None:
+        _v = np.zeros(BURST_LEN, complex)
+        _v[DATA_START:DATA_END] = (pa_in * np.abs(pa_in) ** 2)[DATA_START:DATA_END]
+        _v = np.fft.ifft(np.fft.fft(_v) * inband) * (
+            prof["pa_mod"]["inband_depth"] * complex(*prof["pa_mod"]["b_swing_measured"]) * rot)
+        # its mean complex gain projected out, as for the cubic swing: the gain step carries it
+        _ds = slice(DATA_START, DATA_END)
+        _v[_ds] -= np.vdot(b[_ds], _v[_ds]) / np.vdot(b[_ds], b[_ds]) * b[_ds]
+        b = b + _v
+    if rot is not None and prof.get("pa_mod_swing") and "taps" in _PA_MOD_MODE:
+        # the taps swing with the modulation (data portion, like the cubic):
+        # taps_j = taps + c * r_j, c measured per lag
+        _sw = dict(zip(prof["pa_mod"]["tap_swing_lags"], prof["pa_mod"]["tap_swing"]))
+        _tj = [c + complex(*_sw.get(int(d), (0.0, 0.0))) * rot for c, d in zip(taps, lags)]
+        _bj = _isi_wave(b, _tj, lags)
+        b = _isi_wave(b, taps, lags)
+        b[DATA_START:] = _bj[DATA_START:]
+    else:
+        b = _isi_wave(b, taps, lags)
+    # measured settling: after the ISI, as fit_hammerstein removed it
+    if set_phase is not None:
+        b = b * set_phase
+    if rip_fir is not None:
+        b = np.convolve(b, rip_fir, mode="same")
+    return b
 
 
 def _per_radio_iq_phase(prof: dict, var: dict, radio: str, cfg_dir: str) -> None:
@@ -1574,7 +1926,7 @@ def _hash_child(rng):
 # streams are seeded [x, *salt, tag]; pn_run (0) and pa_mod_phase (4) are the two older
 # constructions whose integer never enters a seed.
 _RNG_TAGS = {"pn_run": 0, "pa_mod_bb": 1, "pn_far": 2, "channel": 3, "pa_mod_phase": 4,
-             "gap_noise": 5}
+             "gap_noise": 5, "leak_lattice": 6, "hw_clock": 7, "inburst_dc": 8, "hw_image": 9}
 assert len(set(_RNG_TAGS.values())) == len(_RNG_TAGS)
 
 
@@ -1642,6 +1994,23 @@ def _pa(x, pa):
                                b=complex(pa.get("b_re", 0.0), pa.get("b_im", 0.0)),
                                A=pa.get("A", 1e6), p=pa.get("p", 3.0),
                                norm_slice=slice(DATA_START, DATA_END))
+
+
+def _breath_wave(beta, src, phi, pa_par, pa_in, taps, lags, set_phase, rip_fir, q=1):
+    """--hw-swing: one burst's breathing term, beta |s|^(2q) s (q 1: the cubic's, q 2: the quintic's), built as
+    _iq_path_wave builds its term (from src, which carries the LO phases, the PA output gain, then the same linear
+    steps as the burst)."""
+    v = beta * np.abs(src) ** (2 * q) * src
+    if pa_par["kind"] == "cubic":
+        a2 = np.abs(pa_in[DATA_START:DATA_END]) ** 2
+        raw = pa_in[DATA_START:DATA_END] * (1 + complex(pa_par["b_re"], pa_par["b_im"]) * a2 + pa_par["b5"] * a2 ** 2)
+        v = v * np.sqrt(np.mean(a2) / np.mean(np.abs(raw) ** 2))
+    v = _isi_wave(v, taps, lags)
+    if set_phase is not None:
+        v = v * set_phase
+    if rip_fir is not None:
+        v = np.convolve(v, rip_fir, mode="same")
+    return v
 
 
 def _iq_mu_nu(a_db, phi_deg):
@@ -1791,6 +2160,8 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     # mask levels are dB, so the knob is an offset
     pn_mask = ([(f, lv + p["pn_level_db"]) for f, lv in prof["pn_mask"]]
                if prof.get("pn_mask") else None)
+    if prof.get("no_rx_dc"):            # --no-rx-dc: the run's draw is kept, its value not used
+        p["rx_dc_frac"] = 0.0
     dc = p["rx_dc_frac"]
 
     # the same preamble every burst, as on the real TX; data drawn per run
@@ -1820,7 +2191,13 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     _b5_run = complex(prof.get("pa_b5_re", 0.0), prof.get("pa_b5_im", 0.0))
     _bends = prof["pa_kind"] == "cubic" and (_b_run != 0 or _b5_run != 0)
     _base0 = None       # the image-free burst, for the I/Q-path term, when the IQ block comes first
-    if not (prof.get("iq_after_pa") or prof.get("iq_before_pa")):
+    _bimg = None        # --hw-image: the image's source conj(burst), through the same transient and normalisation
+    if prof.get("hw_image"):
+        # --hw-image: the carrier-frame IQ block is replaced by an image at the modulator that turns at twice the leak's
+        # rate, added per burst below; the run's IQ draws are kept and not used
+        _base0 = base
+        _bimg = np.conj(base)
+    elif not (prof.get("iq_after_pa") or prof.get("iq_before_pa")):
         # the I/Q modulator first (default; --per-radio-iq-phase, --iq-at-modulator), before the LO's phases (burst
         # transient, phase noise), the PA and the linear response, so the image goes through all of them as the
         # signal does. Default where the PA bends: the image inverse-calibrated (_iq_inverse) so it reads at the PA
@@ -1866,7 +2243,12 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         _ph_t = np.angle(_g)
         if _base0 is not None:
             _base0 = _base0 * _g
-    base = base / np.sqrt(np.mean(np.abs(base[DATA_START:DATA_END]) ** 2))
+        if _bimg is not None:
+            _bimg = _bimg * _g
+    _sc0 = np.sqrt(np.mean(np.abs(base[DATA_START:DATA_END]) ** 2))
+    base = base / _sc0
+    if _bimg is not None:
+        _bimg = _bimg / _sc0
     if _base0 is not None:      # its own normalisation, as the default burst's
         _base0 = _base0 / np.sqrt(np.mean(np.abs(_base0[DATA_START:DATA_END]) ** 2))
     _n_sym = N_PRE + N_DATA + N_TAIL
@@ -1889,6 +2271,18 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         else:
             _pa_mod_phase = float(_crng.uniform(0, 2 * np.pi))
         p["pa_mod_phase_rad"] = _pa_mod_phase
+    # --hw-frame: the run's capture delay tau, from its own stream (the draw above stays, on its own stream); the swing
+    # starts where tau puts it, turning at -4 f_d (_hw_frame)
+    _hw = prof.get("hw_frame")
+    _tau = None
+    if _hw is not None:
+        _hrng = _child_rng(rng, "hw_clock")
+        _tau = (float(_hrng.uniform(0.0, 1.0 / _hw["f_d_hz"])) if _hw["tau_uniform"]
+                else float(_hrng.normal(0.0, _hw["tau_sd_s"])))
+        p["hw_tau_s"] = _tau
+        if _pa_mod_phase is not None:
+            _pa_mod_phase = _hw["swing_phase_rad"] - 8 * np.pi * _hw["f_d_hz"] * _tau
+            p["pa_mod_phase_rad"] = _pa_mod_phase
     # Strength of the modulation: the fleet's gain step and broadband levels, or, where the data
     # file has them per unit |b| ("per_b", 89_433), this radio's own |b| times those constants: on
     # real captures a more compressed PA has a proportionally stronger modulation, and that
@@ -1910,6 +2304,10 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     # --iq-path-cubic: I/Q-path compression product, K = k3_per_amp x the modulation strength;
     # truth = kap = -K r at the run's first burst (complex, re unit data power)
     _iqc = prof.get("iq_path_cubic") if _pa_mod_phase is not None else None
+    # --hw-swing: one conj(s)^3 term in place of the gain-89 modulation routes (below); their start-phase draw stays
+    _hs = prof.get("hw_swing")
+    if _hs is not None:
+        _iqc = None
     _ssw = prof.get("static_swing") if _iqc is not None else None    # --static-swing, with the I/Q-path term
     if _iqc is not None:
         _iqK = _iqc["k3_per_amp"] * _mod_amp
@@ -1917,6 +2315,62 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         p["iq_path_c3_re"], p["iq_path_c3_im"] = float(_iq0.real), float(_iq0.imag)
         p["iq_path_s5_re"], p["iq_path_s5_im"] = _iqc["s5"]            # the counter-rotating pair used
         p["iq_path_s5_env_re"], p["iq_path_s5_env_im"] = _iqc.get("s5_env", (0.0, 0.0))
+    # --leak-lattice: the run's group, its scatter inside the group (along, across) and, at gain 77, its clock, from
+    # their own stream; the vector is set at the first burst, where the carrier gain and the swing are known
+    _ll = prof.get("leak_lattice")
+    _ll_draw = None
+    # --inburst-leak: the run's scatter of the in-burst leak, per axis, from its own stream; the term is sized at the
+    # first burst (below), once the run's lattice vector is set
+    _ib = prof.get("inburst_leak")
+    _ib_sc, _ib_d, _ib_g = None, None, None
+    if _ib is not None:
+        _ib_sc = complex(*(_ib["sd"] * _child_rng(rng, "inburst_dc").standard_normal(2)))
+        p["inburst_dc_scatter_re"], p["inburst_dc_scatter_im"] = _ib_sc.real, _ib_sc.imag
+        _ib_g = _inburst_gate()
+    if _ll is not None:
+        _lrng = _child_rng(rng, "leak_lattice")
+        _ll_draw = (int(_lrng.choice(len(_ll["w"]), p=_ll["w"])), _lrng.standard_normal(3))
+    # --hw-image: the run's image as the burst fit reads it (conj(t) column over c0) at the first burst's data centre,
+    # (re + j im) e^(j 2a) + scatter, set at the modulator through the PA's first-order gain for an image, P = <|t|^2
+    # (1 + 2b|t|^2 + 3b5|t|^4)>: the fit's t|t|^2 column takes the PA's own compression, so c0 is the linear gain and
+    # the image reads P rho (the table's f_img). The PA's counter-turning term comes out of the PA. The clock angle a is the run's drawn
+    # one, P' = the drawn swing start + the cubic swing's direction at gain 89, since the image is set before the first
+    # burst; the lattice then uses the same P'
+    _img = prof.get("hw_image")
+    _rho0 = _P_pre = None
+    if _img is not None or _hs is not None:
+        if _ll["clock"] is None:
+            _P_pre = _pa_mod_phase + _ll["swing_h_rad"]
+        else:
+            _P_pre = (_ll["clock"][0] - 8 * np.pi * _hw["f_d_hz"] * _tau if _hw is not None
+                      else _ll["clock"][0] + _ll["clock"][1] * _ll_draw[1][2])
+    # --hw-swing: the run's conj(t)^3 term as the six-column burst fit reads it (its coefficient over c0) at the first
+    # burst, size e^(j (angle + 4a)): at 89_433 and 89_915 size = eta / 3 x |b + 1.5 b5 m4| of the run's PA (the PA's
+    # compression on a switched mixer's output), elsewhere the measured floor; angle the fleet's (data/
+    # swing_kap_table.json); and the breathing's targets, the measured ratios times it (HW_SWING_BREATH). Sized at the
+    # first burst (below); all turn at four times the leak's rate
+    _hs_t = _hs_k0 = _hs_bt = _hs_b0 = None
+    if _hs is not None:
+        if "eta" in _hs:            # where the PA compresses: the run's own cubic and quintic
+            _m4 = np.mean(np.abs(base[DATA_START:DATA_END]) ** 4)
+            _hs_size = _hs["eta"] / 3 * abs(_b_run + 1.5 * _b5_run * _m4)
+        else:
+            _hs_size = _hs["size"]
+        _hs_t = _hs_size * np.exp(1j * (_hs["angle"] + _P_pre + _ll["q0_rad"]))
+        p.update(hw_swing_re=_hs_t.real, hw_swing_im=_hs_t.imag)
+        if _hs["breath"] is not None:
+            # targets of the t|t|^2 and t|t|^4 columns' swings: the measured ratios times the run's conj(t)^3 target
+            _hs_bt = [r * np.exp(1j * a) * _hs_t for r, a in _hs["breath"]]
+            p.update(hw_breath3_re=_hs_bt[0].real, hw_breath3_im=_hs_bt[0].imag,
+                     hw_breath5_re=_hs_bt[1].real, hw_breath5_im=_hs_bt[1].imag)
+    if _img is not None:
+        _isc = complex(*(_img["sd"] * _child_rng(rng, "hw_image").standard_normal(2)))
+        _zi = complex(*_img["z"]) * np.exp(0.5j * (_P_pre + _ll["q0_rad"])) + _isc
+        _a2 = np.abs(base[DATA_START:DATA_END]) ** 2
+        _Pg = np.mean(_a2 * (1 + 2 * _b_run * _a2 + 3 * _b5_run * _a2 ** 2)) if _bends else 1.0
+        _rho0 = complex(_zi / _Pg)
+        p.update(img_re=_zi.real, img_im=_zi.imag, img_scatter_re=_isc.real, img_scatter_im=_isc.imag,
+                 img_rho0_re=_rho0.real, img_rho0_im=_rho0.imag)
     # In-band cubic swing (--pa-mod-full): the cubic swing's measured direction at its own depth,
     # band-limited by the SRRC pulse's spectrum, so it moves the symbols but not the regrowth
     _inband = None
@@ -1986,7 +2440,7 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     # tone is the leakage table's level times a small gain plus a fixed coherent part
     # (leak_tail_cal.json); the ground truth keeps the table's level
     _leak_dbc = p["lo_leak_dbc"]
-    if prof.get("leak_tail_cal"):
+    if prof.get("leak_tail_cal") and _ll is None:
         _lc = prof["leak_tail_cal"]
         _leak_dbc = 10 * np.log10(10 ** ((_leak_dbc + _lc["gain_db"]) / 10.0) + 10 ** (_lc["add_dbc"] / 10.0))
         p["lo_leak_dbc_injected"] = float(_leak_dbc)
@@ -2031,10 +2485,17 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     # transmit-envelope gate for the post-filter floor, from the waveform
     # before AWGN so it reaches ~0 where the TX is idle
     gate = np.zeros(n_bursts * BURST_SPACING, dtype=np.float32)
+    # --hw-swing where the gain-step route stays: its data gain step and tap swings, set at the first burst (below)
+    _step_amp, _prof_route = _mod_amp, prof
     for j in range(n_bursts):
         b = base
+        if _bimg is not None:
+            # --hw-image: the image at the modulator, turning at twice the leak's rate, referred to the first burst's
+            # data centre, before the LO's phases and the PA
+            b = base + _rho0 * np.exp(2j * 2 * np.pi * prof.get("lo_leak_offset_hz", 0.0) / FS * (
+                np.arange(BURST_LEN) + (j + first_burst) * BURST_SPACING - (DATA_START + DATA_END) / 2)) * _bimg
         # the image-free burst through the same steps up to the PA (I/Q-path term source; IQ block first only)
-        _bq = _base0 if _iqc is not None else None
+        _bq = _base0 if (_iqc is not None or _hs is not None) else None
         _phi = None     # I/Q-path term: the LO phases applied to b, kept (samples, rad)
         # phase noise at symbol rate, interpolated up to sample rate (the curve
         # is defined up to the symbol-rate Nyquist)
@@ -2061,7 +2522,7 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
             b = b * np.exp(1j * _ph_s)
         if _bq is not None and _ph_s is not None:
             _bq = _bq * np.exp(1j * _ph_s)
-        if _iqc is not None:
+        if _iqc is not None or _hs is not None:
             _phi = _ph_s
             # the burst transient is an LO phase too (it follows the carrier, not the gain), and on
             # real 89_433 the conj(s)^3 term does not turn with it between preamble and data
@@ -2072,8 +2533,18 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
             b = b * np.exp(1j * _ph_f)
             if _bq is not None:
                 _bq = _bq * np.exp(1j * _ph_f)
-            if _iqc is not None:
+            if _iqc is not None or _hs is not None:
                 _phi = _ph_f if _phi is None else _phi + _ph_f
+        # --leak-pn: the leak is the LO, so it takes the burst's own phase (the run's continuous process and the far
+        # part) as the data does; below for the tone, its PA cross terms and the --inburst-leak term
+        _lpn = None
+        if prof.get("leak_pn"):
+            _pl = np.zeros(BURST_LEN)
+            if _ph_s is not None:
+                _pl = _pl + _ph_s
+            if _far_amp is not None:
+                _pl = _pl + _ph_f
+            _lpn = np.exp(1j * _pl)
         # radial (AM) filler: off unless --radial-filler (0 in every profile)
         if pn["radial_pct"] > 0:
             am = rng.normal(0, pn["radial_pct"] / 100.0, _n_sym)
@@ -2089,88 +2560,219 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
             _bq = b
             b = add_iq_imbalance(b, IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
         # PA, then ISI. This burst's PA-modulation phasor, shared by both parts:
+        # (--hw-swing at 89_433: no route; at 89_915 and 89_2400 the gain-step route keeps its data gain step and tap
+        # swings, set by the joint solve below, and its cubic swing is replaced by the breathing term)
         _rot = (np.exp(1j * (2 * np.pi * prof["pa_mod"]["freq_hz"] * (j + first_burst) * BURST_SPACING / FS
-                             + _pa_mod_phase)) if _pa_mod_phase is not None else None)
+                             + _pa_mod_phase))
+                if _pa_mod_phase is not None and not (_hs is not None and _hs["no_route"]) else None)
         _pa_par = {"kind": prof["pa_kind"], "b_re": p["pa_b_re"], "b_im": p["pa_b_im"],
                    "b5": complex(prof.get("pa_b5_re", 0.0), prof.get("pa_b5_im", 0.0)),
                    "A": prof.get("pa_A", 1e6), "p": 3.0}
         _pa_in = b
-        b = _pa(_pa_in, _pa_par)
+        b = _b_pa = _pa(_pa_in, _pa_par)
         _v_iq = None
         if _iqc is not None:
             # carried through the same linear steps as b (taps, settling, ripple) and added after
             # the normalisation, which is taken from b alone, so its magnitude swing is kept
-            # The I/Q paths are at baseband, before the mixer, so the LO phase (phase noise and the
-            # burst transient's phase) multiplies the product and the signal alike: build it from
-            # the signal without them, then rotate
             _kap = -_iqK * _rot
-            _rpn = np.exp(1j * _phi) if _phi is not None else None
             _src = _pa_in if _bq is None else _bq      # image-free when the IQ block sits before the PA
-            _s0 = _src * np.conj(_rpn) if _rpn is not None else _src
-            _a2s = np.abs(_s0) ** 2
-            _c3 = _s0.conj() ** 3
-            _v_iq = (_kap * (complex(*_iqc["c3"]) * _c3 + complex(*_iqc["c3_env"]) * _a2s * _c3)
-                     + np.conj(_kap) * (complex(*_iqc["s5"]) + complex(*_iqc.get("s5_env", (0.0, 0.0)))
-                                        * _a2s) * _s0 ** 5)
-            if _rpn is not None:
-                _v_iq = _v_iq * _rpn
-            # the same output gain as the compressed burst: _pa rescales its output to the input's
-            # data power, i.e. divides the raw compressed burst by its rms (~0.76 at |b| 0.19)
-            if _pa_par["kind"] == "cubic":
-                _a2 = np.abs(_pa_in[DATA_START:DATA_END]) ** 2
-                _raw = _pa_in[DATA_START:DATA_END] * (1 + complex(_pa_par["b_re"], _pa_par["b_im"]) * _a2
-                                                      + _pa_par["b5"] * _a2 ** 2)
-                _v_iq = _v_iq * np.sqrt(np.mean(_a2) / np.mean(np.abs(_raw) ** 2))
-            _v_iq = _isi_wave(_v_iq, taps, lags)
-            if _set_phase is not None:
-                _v_iq = _v_iq * _set_phase
-            if _rip_fir is not None:
-                _v_iq = np.convolve(_v_iq, _rip_fir, mode="same")
-        if _rot is not None and "b" in _PA_MOD_MODE and _iqc is None:
-            # the cubic modulated per burst, on the data portion only (the real
-            # preamble barely carries it), contributing only its shape: its mean
-            # complex gain is projected out, since the gain step below already
-            # carries the whole measured line
-            _db = (complex(*prof["pa_mod"]["b_swing"]) if prof.get("pa_mod_swing")
-                   else prof["pa_mod"]["b_amp"]) * _rot
-            _bm = _pa(_pa_in, dict(_pa_par, b_re=p["pa_b_re"] + _db.real,
-                                   b_im=p["pa_b_im"] + _db.imag))[DATA_START:]
-            b = b.copy()
-            b[DATA_START:] = _bm * (np.vdot(_bm, b[DATA_START:]) / np.vdot(_bm, _bm))
-        if _inband is not None:
-            _v = np.zeros(BURST_LEN, complex)
-            _v[DATA_START:DATA_END] = (_pa_in * np.abs(_pa_in) ** 2)[DATA_START:DATA_END]
-            _v = np.fft.ifft(np.fft.fft(_v) * _inband) * (
-                prof["pa_mod"]["inband_depth"] * complex(*prof["pa_mod"]["b_swing_measured"]) * _rot)
-            # its mean complex gain projected out, as for the cubic swing: the gain step carries it
-            _ds = slice(DATA_START, DATA_END)
-            _v[_ds] -= np.vdot(b[_ds], _v[_ds]) / np.vdot(b[_ds], b[_ds]) * b[_ds]
-            b = b + _v
-        if _rot is not None and prof.get("pa_mod_swing") and "taps" in _PA_MOD_MODE:
-            # the taps swing with the modulation (data portion, like the cubic):
-            # taps_j = taps + c * r_j, c measured per lag
-            _sw = dict(zip(prof["pa_mod"]["tap_swing_lags"], prof["pa_mod"]["tap_swing"]))
-            _tj = [c + complex(*_sw.get(int(d), (0.0, 0.0))) * _rot for c, d in zip(taps, lags)]
-            _bj = _isi_wave(b, _tj, lags)
-            b = _isi_wave(b, taps, lags)
-            b[DATA_START:] = _bj[DATA_START:]
-        else:
-            b = _isi_wave(b, taps, lags)
-        # measured settling: after the ISI, as fit_hammerstein removed it
-        if _set_phase is not None:
-            b = b * _set_phase
-        if _rip_fir is not None:
-            b = np.convolve(b, _rip_fir, mode="same")
+            _v_iq = _iq_path_wave(_kap, _src, _phi, _iqc, _pa_par, _pa_in, taps, lags, _set_phase, _rip_fir)
+        b = _swing_chain(b, _pa_in, _pa_par, _rot, _prof_route, _iqc is not None or _hs is not None, _inband, taps,
+                         lags, _set_phase, _rip_fir)
         # --static-swing: what the PA, ISI, settling and ripple did to this burst, in band, swinging with the
         # I/Q-path phasor; formed from the burst before the I/Q-path term is added (phase noise and the cubic
         # route's transient are in both b and _pa_in, so they are not part of it)
         _w_sw = (_static_swing(b, _pa_in if _set_phase is None else _pa_in * _set_phase, _kap, _ssw)
                  if _ssw is not None else None)
+        _v_hs = None
+        if _hs is not None:
+            # --hw-swing: the conj(s)^3 term (with the 89_433 block's envelope and counter-turning pair there) and,
+            # where measured, the breathing beta1 |s|^2 s + beta2 |s|^4 s, all built from the image-free PA input as
+            # the I/Q-path term is and turning at four times the leak's rate. At the first burst each is solved from
+            # small probes so that the run's line at that rate in the six-column fit reads its target: conj(t)^3 over
+            # c0 for the term, t|t|^2 and t|t|^4 over c0 for the breathing
+            _src = _pa_in if _bq is None else _bq
+            _wave = lambda k: _iq_path_wave(k, _src, _phi, _hs["wave"], _pa_par, _pa_in, taps, lags,  # noqa: E731
+                                            _set_phase, _rip_fir)
+            _bwave = lambda k, q: _breath_wave(k, _src, _phi, _pa_par, _pa_in, taps, lags,  # noqa: E731
+                                               _set_phase, _rip_fir, q)
+            if j == 0 and _rot is not None:
+                # where the gain-step route stays (89_915, 89_2400): one joint solve. Unknowns: kap (the conj(s)^3
+                # term), beta1, beta2 (the breathing), and the route's data gain step and its two tap swings, all per
+                # unit of their phasor at this burst. Readings, each as it is measured on real captures: the six-column
+                # fit through the receive filter (conj(t)^3, t|t|^2, t|t|^4 over c0); the symbol-spaced taps -1 and +1
+                # over the main tap of the parallel Hammerstein fit (measure_pa_mod_cubic.py); the data portion's
+                # complex gain against the burst without the swing, the burst's phase set on its preamble
+                # (july_fleet_blocks.py pamod, pa_gain_mod.json amp). Targets: the term's and the breathing's, and the
+                # route's measured gain line and tap swings, which on real captures hold the term's and the
+                # breathing's projections, so the route keeps what they leave. Each response is the part that turns
+                # with the line (A of A x + B conj(x), from probes x and j x)
+                _eps = 1e-4
+                _b0r = _swing_chain(_b_pa, _pa_in, _pa_par, 0.0, prof, True, _inband, taps, lags, _set_phase,
+                                    _rip_fir)
+                _y0 = np.convolve(_b0r, _rx_fir, mode="same")
+                _uh = tx[:BURST_LEN].astype(complex)
+                _uh = _uh / np.sqrt(np.mean(np.abs(_uh[DATA_START:DATA_END]) ** 2))
+                _hc = [_shift_lin(c, -d * SPS) for c in (_uh, _uh * np.abs(_uh) ** 2) for d in (-1, 0, 1)]
+                if _rip_fir is not None:
+                    _hc = [np.convolve(c, _rip_fir, mode="same") for c in _hc]
+                _sh_ = slice(DATA_START + 50, DATA_END - 50)
+                _H = np.stack(_hc, 1)[_sh_]
+                _ds, _ps = slice(DATA_START, DATA_END), slice(0, DATA_START)
+
+                def _reads(y):
+                    yr = np.convolve(y, _rx_fir, mode="same")
+                    c = _burst_fit_cols6(np.array([yr]), tx)[:, 0]
+                    h = np.linalg.lstsq(_H, y[_sh_], rcond=None)[0]
+                    g = (np.vdot(_y0[_ds], yr[_ds]) / np.vdot(_y0[_ds], _y0[_ds])
+                         * np.exp(-1j * (np.angle(np.vdot(_y0[_ps], yr[_ps])) - np.angle(np.vdot(_y0[_ps], _y0[_ps])))))
+                    return np.array([c[5] / c[0], c[1] / c[0], c[2] / c[0], h[0] / h[1], h[2] / h[1], g])
+
+                _r0 = _reads(_b0r)
+                _sw0 = dict(zip(prof["pa_mod"]["tap_swing_lags"], prof["pa_mod"]["tap_swing"]))
+
+                def _tap_probe(d, x):
+                    q = dict(prof, pa_mod=dict(prof["pa_mod"], tap_swing=[[1.0, 0.0] if int(k) == d else [0.0, 0.0]
+                                                                           for k in prof["pa_mod"]["tap_swing_lags"]]))
+                    return _swing_chain(_b_pa, _pa_in, _pa_par, x, q, True, _inband, taps, lags, _set_phase, _rip_fir)
+
+                def _step_probe(x):
+                    y = _b0r.copy()
+                    y[DATA_START:] = y[DATA_START:] * (1.0 + x)
+                    return y
+
+                _unk = [lambda x: _b0r + _wave(x)]
+                _rows, _tgt = [0], [_hs_t]
+                if _hs_bt is not None:
+                    _unk += [lambda x: _b0r + _bwave(x, 1), lambda x: _b0r + _bwave(x, 2)]
+                    _rows += [1, 2]
+                    _tgt += list(_hs_bt)
+                _taps_on = bool(prof.get("pa_mod_swing")) and "taps" in _PA_MOD_MODE
+                _step_on = "data" in _PA_MOD_MODE
+                if _taps_on:
+                    _unk += [lambda x: _tap_probe(-1, x), lambda x: _tap_probe(1, x)]
+                    _rows += [3, 4]
+                    _tgt += [complex(*_sw0[-1]) * _rot, complex(*_sw0[1]) * _rot]
+                if _step_on:
+                    _unk += [_step_probe]
+                    _rows += [5]
+                    _tgt += [_mod_amp * _rot]
+                _M = np.array([[((_reads(f(_eps)) - _r0)[i] - 1j * (_reads(f(1j * _eps)) - _r0)[i]) / (2 * _eps)
+                                for f in _unk] for i in _rows])
+                _x = np.linalg.solve(_M, np.array(_tgt))
+                _hs_k0 = complex(_x[0])
+                if _hs_bt is not None:
+                    _hs_b0 = _x[1:3]
+                    p.update(hw_breath_beta3_re=_hs_b0[0].real, hw_breath_beta3_im=_hs_b0[0].imag,
+                             hw_breath_beta5_re=_hs_b0[1].real, hw_breath_beta5_im=_hs_b0[1].imag)
+                _rest = [complex(v) / _rot for v in _x[len(_x) - 2 * _taps_on - _step_on:]]
+                _cm1, _cp1 = (_rest[0], _rest[1]) if _taps_on else (0j, 0j)
+                if _step_on:
+                    _step_amp = _rest[-1]
+                if _taps_on:
+                    _prof_route = dict(prof, pa_mod=dict(prof["pa_mod"], tap_swing=[
+                        [_c.real, _c.imag] for _c in ([_cm1, _cp1] if int(prof["pa_mod"]["tap_swing_lags"][0]) == -1
+                                                      else [_cp1, _cm1])]))
+                b = _swing_chain(_b_pa, _pa_in, _pa_par, _rot, _prof_route, True, _inband, taps, lags, _set_phase,
+                                 _rip_fir)
+                p.update(hw_swing_kap0_re=_hs_k0.real, hw_swing_kap0_im=_hs_k0.imag,
+                         hw_route_step_re=_step_amp.real, hw_route_step_im=_step_amp.imag,
+                         hw_route_tap_m1_re=_cm1.real, hw_route_tap_m1_im=_cm1.imag,
+                         hw_route_tap_p1_re=_cp1.real, hw_route_tap_p1_im=_cp1.imag)
+            elif j == 0:
+                _eps = 1e-4
+                # the probes are read through the receive filter: it cuts the wideband terms' regrowth, which moves
+                # their columns (0.78 of the unfiltered increment for |s|^2 s at 77_915, 0.85 for |s|^4 s)
+                _pf = lambda ys: _burst_fit_cols6(np.array([np.convolve(y, _rx_fir, mode='same')  # noqa: E731
+                                                            for y in ys]), tx)
+                _b0r = b                            # no route here (89_433, gain 77)
+                _cf = _pf([_b0r, b, b + _wave(_eps), b + _wave(1j * _eps)])
+                _rd = _cf[5] / _cf[0]
+                _r1, _rj = (_rd[2] - _rd[1]) / _eps, (_rd[3] - _rd[1]) / _eps
+                _rA = (_r1 - 1j * _rj) / 2          # the kap part of the column5 response
+                # the run's line at four times the leak's rate reads the kap part only (rA kap); the conj(kap) part
+                # (the 89_433 block's counter-turning pair) turns the other way
+                _t5 = _hs_t - (_rd[1] - _rd[0])
+                _hs_k0 = complex(_t5 / _rA)
+                p.update(hw_swing_kap0_re=_hs_k0.real, hw_swing_kap0_im=_hs_k0.imag)
+                if _hs_bt is not None:
+                    # the targets are the whole t|t|^2 and t|t|^4 swings: the conj(s)^3 term's own share of each,
+                    # read as an increment over the burst without it, is taken off; then beta1 |s|^2 s + beta2 |s|^4 s
+                    # from the 2 x 2 response of the two columns to the two terms
+                    _b1 = b + _wave(_hs_k0)
+                    _cf = _pf([_b0r, _b1, _b1 + _bwave(_eps, 1), _b1 + _bwave(_eps, 2), b, b + _wave(1j * _hs_k0)])
+                    _rd = _cf[[1, 2]] / _cf[0]
+                    _M = np.array([[_rd[0, 2] - _rd[0, 1], _rd[0, 3] - _rd[0, 1]],
+                                   [_rd[1, 2] - _rd[1, 1], _rd[1, 3] - _rd[1, 1]]]) / _eps
+                    # the route's share, and the kap part of the term's share (its line; the conj(kap) part turns
+                    # the other way): with share(k) = A k + B conj(k), A k0 = (share(k0) - j share(j k0)) / 2
+                    _sh = ((_rd[:, 1] - _rd[:, 4]) - 1j * (_rd[:, 5] - _rd[:, 4])) / 2
+                    _hs_b0 = np.linalg.solve(_M, np.array(_hs_bt) - (_rd[:, 4] - _rd[:, 0]) - _sh)
+                    p.update(hw_breath_beta3_re=_hs_b0[0].real, hw_breath_beta3_im=_hs_b0[0].imag,
+                             hw_breath_beta5_re=_hs_b0[1].real, hw_breath_beta5_im=_hs_b0[1].imag)
+            _r4 = np.exp(4j * 2 * np.pi * prof.get("lo_leak_offset_hz", 0.0) / FS * (j + first_burst) * BURST_SPACING)
+            _v_hs = _wave(_hs_k0 * _r4)
+            if _hs_b0 is not None:
+                _v_hs = _v_hs + _bwave(_hs_b0[0] * _r4, 1) + _bwave(_hs_b0[1] * _r4, 2)
         _n = np.sqrt(np.mean(np.abs(b[DATA_START:DATA_END]) ** 2))
+        _b_pre = b
         if _w_sw is not None:
             b = (b + _v_iq + _w_sw) / _n
         else:
             b = b / _n if _v_iq is None else (b + _v_iq) / _n
+        if _v_hs is not None:
+            b = b + _v_hs / _n
+        if _ll_draw is not None and j == 0:
+            # --leak-lattice: this run's leak z e^(j a) in the carrier frame of the burst fit (c0), a = (P + q0) / 4.
+            # Gain 89: P = the phase of the swing in b_pa = c1 / c0 at the run start: the burst is formed at 8 phases
+            # of the modulation phasor and the e^(j phi) harmonic of its b_pa taken (the fit's e^(-j theta b) term;
+            # the s^5 pair is the other harmonic); c0 = the burst's carrier gain averaged over the phasor. The gain
+            # step after the normalisation scales c0 and c1 alike, so it is left out. P is taken within pi of the
+            # run's drawn start phase (turned by the cubic swing's direction), so it follows the draw without a
+            # branch jump. Gain 77 (no swing): P drawn around the fleet's start phase, c0 of the burst. Set before
+            # the leak is used
+            if _ll["clock"] is None and _hs is not None:
+                # --hw-swing at gain 89: the swing is set from the drawn clock (above), so P is that clock
+                _c0 = complex(_burst_ls(np.array([b]), tx)[0, 0])
+                _P = _P_pre
+            elif _ll["clock"] is None:
+                _ph = 2 * np.pi * np.arange(8) / 8
+                _ys = []
+                for _f in _ph:
+                    if _iqc is not None:
+                        _k = -_iqK * np.exp(1j * _f)
+                        _y = _b_pre + _iq_path_wave(_k, _src, _phi, _iqc, _pa_par, _pa_in, taps, lags, _set_phase,
+                                                    _rip_fir)
+                        if _ssw is not None:
+                            _y = _y + _static_swing(_b_pre, _pa_in if _set_phase is None else _pa_in * _set_phase,
+                                                    _k, _ssw)
+                    else:
+                        _y = _swing_chain(_b_pa, _pa_in, _pa_par, np.exp(1j * _f), prof, False, _inband, taps, lags,
+                                          _set_phase, _rip_fir)
+                    _ys.append(_y / _n)
+                _cf = _burst_ls(np.array(_ys), tx)
+                _c0 = complex(np.mean(_cf[0]))
+                _P = np.angle(np.mean(_cf[1] / _cf[0] * np.exp(-1j * _ph)) * np.exp(1j * _pa_mod_phase))
+                _s = _pa_mod_phase + _ll["swing_h_rad"]
+                _P = _s + float(np.angle(np.exp(1j * (_P - _s))))
+            else:
+                _c0 = complex(_burst_ls(np.array([b]), tx)[0, 0])
+                _P = (_ll["clock"][0] - 8 * np.pi * _hw["f_d_hz"] * _tau if _hw is not None    # --hw-frame
+                      else _ll["clock"][0] + _ll["clock"][1] * _ll_draw[1][2])
+            if _img is not None or _hs is not None:     # --hw-image, --hw-swing: the drawn clock (above)
+                _P = _P_pre
+            _a = (_P + _ll["q0_rad"]) / 4
+            _g, _nz = _ll_draw
+            _zc = complex(*_ll["centre"][_g])
+            _z = _zc + (_ll["sd"][_g][0] * _nz[0] + 1j * _ll["sd"][_g][1] * _nz[1]) * _zc / abs(_zc)
+            _vt = _z * np.exp(1j * _a) * _c0 / abs(_c0)          # in the transmit frame, at the run start
+            _leak_dbc = float(20 * np.log10(abs(_vt)))
+            p.update(lo_leak_dbc=_leak_dbc, leak_phase_rad=float(np.angle(_vt) % (2 * np.pi)), leak_group=_g,
+                     leak_clock_rad=_P, leak_axis_rad=_a, leak_axis_re=_z.real, leak_axis_im=_z.imag,
+                     leak_carrier_rad=float(np.angle(_c0)))
+        # --inburst-leak: the first burst without the leak (its tone and the tone's PA cross terms), taken through the
+        # same steps as b, for the carrier-fixed part of the constant column (_inburst_delta)
+        _bnl = b if (_ib is not None and j == 0) else None
         if _bends and not prof.get("leak_after_pa"):
             # the leak also enters the PA with the burst (default where the PA bends; --leak-after-pa: off). Its cross terms go through the same linear
             # blocks as the burst; the tone at the PA input is the output tone over G0, the DC gain of those blocks
@@ -2178,6 +2780,8 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
             _tone = 10 ** (_leak_dbc / 20.0) * np.exp(1j * (
                 p["leak_phase_rad"] + 2 * np.pi * prof.get("lo_leak_offset_hz", 0.0) / FS
                 * (np.arange(len(b)) + (j + first_burst) * BURST_SPACING)))
+            if _lpn is not None:
+                _tone = _tone * _lpn
             _G0 = (1 + sum(taps)) * (np.sum(_rip_fir) if _rip_fir is not None else 1.0) / _n
             _dl = _isi_wave(_pa_leak_terms(_pa_in, _pa_par, _tone / _G0), taps, lags)
             if _set_phase is not None:
@@ -2185,23 +2789,52 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
             if _rip_fir is not None:
                 _dl = np.convolve(_dl, _rip_fir, mode="same")
             b = b + _dl / _n
-        # PA gain modulation, after the normalisation (which would remove its
-        # magnitude): a step in the data portion's complex gain at DATA_START
-        if _rot is not None and "data" in _PA_MOD_MODE and _iqc is None:
-            b = b.copy()
-            b[DATA_START:] = b[DATA_START:] * (1.0 + _mod_amp * _rot)
-        if _bb is not None and prof.get("pa_mod_shaped"):
-            b = b + _bb * _rot
-        elif _bb is not None:
-            b = b * (1.0 + _bb * _rot)
-        if prof.get("iq_after_pa"):
-            # --iq-after-pa: the IQ block here, after the ripple, as before 2026-12-06
-            b = add_iq_imbalance(b, IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
+        def _after_ripple(x):
+            # PA gain modulation, after the normalisation (which would remove its
+            # magnitude): a step in the data portion's complex gain at DATA_START
+            if _rot is not None and "data" in _PA_MOD_MODE and _iqc is None:
+                x = x.copy()
+                x[DATA_START:] = x[DATA_START:] * (1.0 + _step_amp * _rot)
+            if _bb is not None and prof.get("pa_mod_shaped"):
+                x = x + _bb * _rot
+            elif _bb is not None:
+                x = x * (1.0 + _bb * _rot)
+            if prof.get("iq_after_pa"):
+                # --iq-after-pa: the IQ block here, after the ripple, as before 2026-12-06
+                x = add_iq_imbalance(x, IQ_SIGN * p["iq_amp_db"], p["iq_phase_deg"])
+            return x
+        b = _after_ripple(b)
+        if _bnl is not None:
+            _bnl = _after_ripple(_bnl)
         # TX LO leakage: a tone lo_leak_offset_hz from the CFO (0 with
         # --old-leakage), phase continuous across bursts
-        b = b + 10 ** (_leak_dbc / 20.0) * np.exp(1j * (
+        _lt = 10 ** (_leak_dbc / 20.0) * np.exp(1j * (
             p["leak_phase_rad"] + 2 * np.pi * prof.get("lo_leak_offset_hz", 0.0) / FS
             * (np.arange(len(b)) + (j + first_burst) * BURST_SPACING)))
+        b = b + (_lt if _lpn is None else _lt * _lpn)
+        _ibv = None
+        if _ib is not None:
+            # --inburst-leak: a DC over INBURST_GATE turning with the leak. Its size is solved at the first burst so
+            # the turning part of the burst fit's constant (less that of the same burst without the leak, which stays
+            # with the carrier), over c0 times |c0| as the tables hold it, reads (K + slope z) e^(j a) + scatter
+            # (_inburst_delta). It goes
+            # through the same linear steps as the burst (channel, CFO, clock) on its own and joins the burst after the
+            # noise, so the noise level, the channel's power reference and the transmit gate are those of the burst
+            # without it, and nothing outside the gates moves
+            _u = _ib_g * np.exp(1j * 2 * np.pi * prof.get("lo_leak_offset_hz", 0.0) / FS
+                                * (np.arange(len(b)) + (j + first_burst) * BURST_SPACING))
+            if _lpn is not None:
+                _u = _u * _lpn
+            if j == 0:
+                _tgt = (complex(*_ib["K"]) + complex(*_ib["slope"]) * _z) * np.exp(1j * _a) + _ib_sc
+                _s0 = complex(_burst_fit_c0_dc(np.array([_bnl]), tx, _ib["six"])[1][0])
+                _ib_d = _inburst_delta(b, _u, tx, _tgt, _ib["six"], _s0)
+                _c0f = complex(_burst_fit_c0_dc(np.array([b + _ib_d * _u]), tx, _ib["six"])[0][0])
+                _fx = _s0 / _c0f * abs(_c0f)            # in the same units as the target
+                p.update(inburst_dc_re=_tgt.real, inburst_dc_im=_tgt.imag,
+                         inburst_dc_delta_re=_ib_d.real, inburst_dc_delta_im=_ib_d.imag,
+                         inburst_dc_fixed_re=_fx.real, inburst_dc_fixed_im=_fx.imag)
+            _ibv = _ib_d * _u
         # --channel: everything transmitted (leakage included) goes through it; the receiver's CFO,
         # DC, clock and noise come after. Default: the data power is put back, so the SNR is as set.
         # --channel-fade: the noise stays referenced to the power before the channel, so the
@@ -2219,12 +2852,18 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
             else:
                 _ch_scale = np.sqrt(_p0 / _p1)
                 b = b * _ch_scale
+            if _ibv is not None:
+                _ibv = _chb.apply_taps(_ibv, _bank["taps"][_chidx[j]], _bank["l_min"]) * _ch_scale
         # one CFO per run, phase continuous across bursts; no per-burst dither
         # (the measured per-burst scatter is mostly the estimator's floor, and
         # the slow LO wander comes from the continuous phase noise)
         b = add_cfo(b, cfo_hz / FS,
                     phase_offset=p["phi0_rad"] + 2 * np.pi * cfo_hz / FS
                     * ((j + first_burst) * BURST_SPACING))
+        if _ibv is not None:
+            _ibv = add_cfo(_ibv, cfo_hz / FS,
+                           phase_offset=p["phi0_rad"] + 2 * np.pi * cfo_hz / FS
+                           * ((j + first_burst) * BURST_SPACING))
         b = b + dc * np.exp(1j * p["dc_phase_rad"])
         # Accumulated clock offset: the integer part moves the burst in the
         # capture (burst positions drift with the clock, as on real captures),
@@ -2233,6 +2872,8 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         frac = (tot + 0.5) % 1.0 - 0.5
         shift = int(round(tot - frac))
         b = add_symbol_clock_phase(b, frac, method="fir", N_taps=25)
+        if _ibv is not None:
+            _ibv = add_symbol_clock_phase(_ibv, frac, method="fir", N_taps=25)
         # AWGN last. Its budget is what remains after the leakage and DC (which
         # also sit in the null tail, where SNR is estimated), referenced to the
         # data-portion power, and raised by 1/sum(h^2) for the receive filter.
@@ -2257,6 +2898,8 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         if _rxn is not None:
             _rxn[pos:pos + n] = (b - _b0)[:n].astype(np.complex64)
             b = _b0
+        if _ibv is not None:                # --inburst-leak: joins after the noise (above)
+            b = b + _ibv
         rx[pos:pos + n] = b[:n].astype(np.complex64)
         gate[pos:pos + n] = np.sqrt(
             _e[:n] / max(float(np.mean(_e[DATA_START:DATA_END])), 1e-30))
@@ -2277,6 +2920,14 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
                 _t0 = (j + first_burst) * BURST_SPACING
                 _gl = 10 ** (_leak_dbc / 20.0) * np.exp(1j * (
                     p["leak_phase_rad"] + 2 * np.pi * prof.get("lo_leak_offset_hz", 0.0) / FS * (_k + _t0)))
+                if prof.get("leak_pn"):
+                    # --leak-pn: the run's continuous process continues through the gap (its far part is drawn per
+                    # burst and has none here); past the process's end the last value holds
+                    if prof.get("pn_sample_rate"):
+                        _gp = _pn_run[np.minimum(j * _slot * SPS + _k, _pn_run.size - 1)]
+                    else:
+                        _gp = np.interp(j * _slot + _k / SPS, np.arange(_pn_run.size), _pn_run)
+                    _gl = _gl * np.exp(1j * _gp)
                 # the channel's output after the burst: the burst's spill + the leak. The burst
                 # itself still sees silence around it, so the gap's leak does not reach back into
                 # its last samples, or on into the next burst's first (the leak times a side tap,
@@ -2762,6 +3413,55 @@ def main(argv=None):
                         "modulation the default leaves out (docs/signal_chain.md, block 7). Adds the burst's fixed distortion (PA, "
                         "ISI, settling, ripple), in the signal band, times the modulation phasor once and twice per "
                         "cycle, at the size measured on real captures (static_swing.json). Off = not added"))
+    g.add_argument("--leak-lattice", action="store_true",
+                   help=A("89_433, 77_433, 89_915, 77_915, 89_2400: each run's leak from the radio's measured groups "
+                        "(leak_lattice_table.json, July): the steady LO part, or a DC-correction state one converter "
+                        "step from it, picked per run with the measured weights, plus the scatter inside the group. The "
+                        "run's clock sets the angle: the groups' axis lies at (P + q0) / 4 against the carrier, q0 per "
+                        "config, P = the phase of the swing, which is set by the capture start. At gain 89 P is read "
+                        "from the run's swing (its start phase drawn from the fleet, as without the flag); at gain 77 "
+                        "P is drawn around the fleet's. In place of the leak level and angle draws, so --leak-tail-cal "
+                        "and --leak-phase do nothing with it. The table's 24 radios only. Off = level and angle drawn "
+                        "independently"))
+    g.add_argument("--no-rx-dc", action="store_true",
+                   help=A("No receiver DC, as on the real captures (433 MHz under -96 dB re the data, 915 and 2400 MHz "
+                        "under -77 dB). Off = the fleet's per-run receiver DC"))
+    g.add_argument("--hw-frame", action="store_true",
+                   help=A("One clock for the terms fixed in the transmitter's I/Q frame. UHD's FPGA turns the samples "
+                        "at f_d against the LO, the remainder of the synthesiser's tuning on the FPGA's frequency word "
+                        "(UHD up to 4.9, 40 MHz tick: +0.540, +0.596, +1.192 Hz at 433, 915, 2400 MHz, as measured), so "
+                        "the leak turns at -f_d and the gain-89 swing at "
+                        "-4 f_d. Each run draws one capture delay tau (seconds), which sets the swing's start and, "
+                        "with --leak-lattice, the leak's clock at both gains. Off = the measured rates, and the "
+                        "start phases drawn on their own"))
+    g.add_argument("--inburst-leak", action="store_true",
+                   help=A("With --leak-lattice: the leak under the burst from its own per-radio table "
+                        "(inburst_dc_table.json, July): K per radio + a slope per config times the run's tail vector, "
+                        "plus a per-run scatter, in the run's clock frame. On real captures the leak under the burst "
+                        "moves only 0.2-0.3 of the tail's converter step. The tail and the gap are unchanged. Off = the "
+                        "tail's leak under the burst as well"))
+    g.add_argument("--leak-pn", action="store_true",
+                   help=A("The leak takes the burst's phase noise, as the LO it is: the tone in the burst and the null "
+                        "tail, its PA cross terms, the --inburst-leak term, and the gap leak (the run's continuous "
+                        "process). On real captures the leak stays coherent with the carrier through a run. Not with "
+                        "--per-burst-pn. Off = the leak without phase noise"))
+    g.add_argument("--hw-image", action="store_true",
+                   help=A("With --leak-lattice: the IQ image at the modulator, turning at twice the leak's rate with "
+                        "the run's clock, from its own per-radio table (iq_image_table.json, July), in place of the "
+                        "carrier-frame IQ block. It passes the PA as the real one does. On real captures the image "
+                        "turns at -2 f_d in every config and nothing of it stays fixed against the carrier. Off = the "
+                        "IQ block in the carrier frame"))
+    g.add_argument("--hw-swing", action="store_true",
+                   help=A("With --leak-lattice and --hw-frame: the swing in the transmitter's I/Q frame, turning at "
+                        "four times the leak's rate with the run's clock: a conj(s)^3 term (at 89_433 and 89_915 "
+                        "sized from the run's own PA cubic, the PA's squeeze on a switched mixer's output; elsewhere "
+                        "the measured floor, swing_kap_table.json) and the breathing of the compression curve, "
+                        "|s|^2 s and |s|^4 s at the measured ratios (not at 77_433). It replaces the gain-89 "
+                        "modulation's cubic swing (at 89_433 the whole route), sets its gain step and tap swing at "
+                        "89_915 and 89_2400 to what the swing leaves of the measured ones, and gives gain 77 its "
+                        "swing. Not with "
+                        "--pa-mod-full, --pa-mod-shaped or --static-swing. Off = the fitted gain-89 modulation and "
+                        "no swing at gain 77"))
 
     # Hidden: old spellings of renamed flags, and options that reproduce earlier versions.
     # All still work; CHANGELOG.md "Reproducing earlier versions" lists each with its date.
@@ -2833,7 +3533,10 @@ def main(argv=None):
                                      static_swing=a.static_swing, per_radio_iq_phase=a.per_radio_iq_phase,
                                      iq_before_pa=a.iq_before_pa, iq_at_modulator=a.iq_at_modulator,
                                      leak_before_pa=a.leak_before_pa, iq_after_pa=a.iq_after_pa,
-                                     leak_after_pa=a.leak_after_pa, old_pn_level=a.old_pn_level)
+                                     leak_after_pa=a.leak_after_pa, old_pn_level=a.old_pn_level,
+                                     leak_lattice=a.leak_lattice, no_rx_dc=a.no_rx_dc, hw_frame=a.hw_frame,
+                                     inburst_leak=a.inburst_leak, leak_pn=a.leak_pn, hw_image=a.hw_image,
+                                     hw_swing=a.hw_swing)
     if a.dry_run:
         print(_notes.getvalue(), end="")
         describe(prof, var)

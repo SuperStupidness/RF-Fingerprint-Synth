@@ -46,7 +46,9 @@ TWELVE = ("--pa-quintic", "--per-radio-iq-phase", "--iq-at-modulator", "--iq-bef
 SHOWN = ("--radio", "--config", "--runs", "--bursts", "--seed", "--out", "--dry-run", "--list-radios",
          "--per-radio-nuisance", "--per-radio-pn", "--per-radio-transient", "--snr-drop-db", "--no-gain89-mod",
          "--rx-spur", "--channel", "--channel-per-burst", "--channel-fade", "--match-captures", "--help-advanced")
-ADVANCED = TWELVE + ("--no-rx-spur",)          # listed by --help-advanced only (--no-rx-spur since the ninth update)
+ADVANCED = TWELVE + ("--no-rx-spur",           # listed by --help-advanced only (--no-rx-spur since the ninth update)
+                     "--leak-lattice", "--no-rx-dc", "--hw-frame", "--inburst-leak", "--leak-pn", "--hw-image",
+                     "--hw-swing")
 HIDDEN = ("--iq-after-pa", "--leak-after-pa", "--gain-step-mod", "--zero-gap", "--old-pn-level",
           "--leak-before-pa", "--fleet-pn", "--per-burst-pn", "--no-radio-folder")
 

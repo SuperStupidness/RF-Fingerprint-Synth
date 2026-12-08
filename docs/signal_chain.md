@@ -28,6 +28,8 @@ In the order the generator applies them. The signal is rescaled to unit power ov
 
 The block is applied first, to the shaped burst, where the I/Q modulator sits: the LO's phases (blocks 3 and 4), the PA and the linear response all come after it, so the image goes through them as the signal does. A profile built by hand without placement keys gets this placement too.
 
+**`--hw-image`** (with `--leak-lattice`) replaces this block. On real captures the image turns against the data at twice the leak's rate (−2 f_d) in every config and on every radio, its angle follows the run's clock, and nothing of it stays fixed against the carrier from run to run; a fit over a whole run reads it about 21 dB low at 433 MHz because it turns. With the option the run's image as the burst fit reads it (conj(t) over c0) is `(re + j im) e^(j 2a)` plus a per-run scatter (`data/iq_image_table.json`), built at the modulator as `rho0 conj(burst)` turning at twice the leak's rate, `rho0` the target over the PA's first-order gain for an image. [`transmitter_frame.md`](transmitter_frame.md) explains the turn.
+
 **Inverse calibration.** `a` and `φ` are measured on real captures at the output, as the image over the signal in a widely linear fit. Where the run's PA bends (a cubic with `b` or `b₅` nonzero: gain 89, gain 77 with `--pa-gain77`, or a `b` set or drawn after the profile is built), the image put in at the modulator is set so that it reads as the stored values after the PA.
 
 - With `ρ` the stored image ratio and `t` the run's burst at unit power over the data portion, the applied ratio `ρ_m` solves `P·ρ_m + Q·conj(ρ_m) = ρ·conj(α₀)`, to first order in `ρ`.
@@ -84,7 +86,7 @@ The leak enters the PA with the burst. Where the run's PA bends, its cross terms
 
 - In the burst the DC is then `1 + 2b` times the tone.
 - Where the gain-89 modulation is the gain step (89_915, 89_2400), the cross terms carry the step with the burst; the tone does not.
-- The leak at the PA input does not see the phase noise or the burst transient.
+- The leak at the PA input does not see the phase noise or the burst transient. With `--leak-pn` the leak takes the burst's phase noise everywhere (see below).
 - At gain 77 `b = 0` and the PA adds nothing.
 - Round trip on the same twins: the in-burst DC change reads as `1 + 2b` predicts on 24, 24 and 23 radios at 89_433, 89_915 and 89_2400. The 24th radio at 89_2400 was at 1.03 times the tolerance; a rerun at 89_2400 on new seeds, declared before it was run, passed on all 24.
 
@@ -98,6 +100,10 @@ The leak enters the PA with the burst. Where the run's PA bends, its cross terms
 
 - `--leak-phase` draws `θ` per run from a Gaussian around each radio's value, with its measured spread. The centres are the real angles minus the generator's own offset (3–10°, the same for every radio), measured on twins built with `θ` = 0.
 - `--leak-tail-cal` injects the level read on real captures, so the tone reads as on real captures.
+- `--leak-lattice` (89_433, 77_433, 89_915, 77_915, 89_2400) follows the structure a joint fit of the leak over each run's bursts finds on real captures (2026-12-08, July): a run's leak is the radio's steady LO part plus a DC-correction state. The transmitter's calibration sets the state anew whenever a transmit stream opens (once per run in the capture script), and the states sit about one step of a 12-bit converter apart, so each radio's runs fall into two or three groups. One clock per run turns the leak and the axis of the step (1x) and the swing of block 7 (4x): the axis lies at (P + q0) / 4 against the carrier, P the swing's phase and q0 a constant per config (−178° at 89_433). The option picks a group per run with its measured weight (`data/leak_lattice_table.json`), adds the scatter inside it and turns it by the run's clock, which the capture start sets: at gain 89 the phase of the run's swing as the burst fit reads it (the swing's start phase stays the fleet's draw); at gain 77 a draw around the fleet's start phase with the measured run-to-run spread (18–21° by config). It replaces the level and angle draws. 77_2400 is measured but left out: its groups do not sit one converter step apart.
+- `--hw-frame` gives the leak and the gain-89 swing one clock. UHD's FPGA turns the samples at `f_d` against the transmitter's LO, the remainder of the synthesiser's fractional-N tuning on the FPGA's 32-bit frequency word (UHD up to 4.9, 40 MHz tick: +0.540167, +0.596046 and +1.192093 Hz at 433, 915 and 2400 MHz; the measured leak offsets are −0.540112, −0.596205 and −1.192507 Hz). Terms fixed in the I/Q frame therefore turn against the data at a multiple of `f_d`: the leak at −f_d, the swing at −4 f_d. Each run draws one capture delay τ in seconds, which sets the swing's start (fleet start − 8π f_d τ) and, with `--leak-lattice`, the gain-77 clock. [`transmitter_frame.md`](transmitter_frame.md) explains why the leak, the image and the swing turn at one, two and four times `f_d`.
+- `--inburst-leak` (with `--leak-lattice`) gives the leak under the burst its own value. On real captures, as the burst fit over the data portion reads it, it moves only 0.2–0.3 of the tail's converter step from run to run; the rest is a per-radio part `K`. Each run's in-burst leak is `(K + slope z) e^(j a)` plus a per-run scatter, with `z` and `a` the run's `--leak-lattice` draw, applied as a DC over the whole burst turning with the leak. That value is the turning part of the fit's constant; the burst's own constant without the leak (about 1e-3 of the data rms, from the burst itself) stays with the carrier and is left as it is. The null tail and the gaps are unchanged. Only the data portion is measured on real captures; the preamble's in-burst leak is not.
+- `--leak-pn` gives the leak the burst's phase noise. The leak is the LO, so both LOs' phase noise moves it as it moves the data: the tone in the burst and the null tail, its PA cross terms and the `--inburst-leak` term take the burst's phase (the run's continuous process and the far part), and the gap leak takes the continuous process. Without it, the leak over the burst's carrier gain wanders as the phase noise does; at 2400 MHz its coherence over a run falls below the real one.
 
 ### 6. PA
 
@@ -179,6 +185,25 @@ Used at every config other than 89_433, and at 89_433 with `--gain-step-mod`, `-
 - `--pa-mod-shaped` (89_433) replaces the white broadband pattern with the one measured on real captures: an additive pattern `e[n]·r_j`, drawn once per run, that peaks at the band edges (±0.7 MHz), is gone by ±1.8 MHz and scales with the signal envelope. Its rms is 0.254·|b| on the data and 0.387·|b| on the preamble.
 - `--pa-mod-full --pa-mod-shaped` comes closer on the symbol histograms, but its broadband part has the wrong waveform, and it closes the regrowth and scatter gaps less well (see "Closest match to the real captures" in [`training_sets.md`](training_sets.md)).
 
+#### 7c. The swing in the transmitter's frame (`--hw-swing`, opt-in, 2026-12-09)
+
+With `--leak-lattice` and `--hw-frame`. On real captures the swing starts from the same clock as the leak and the image and turns at four times the leak's rate (−4 f_d); [`transmitter_frame.md`](transmitter_frame.md) explains why. The option builds it from two measured parts, each as the six-column burst fit reads it (columns `t`, `t|t|²`, `t|t|⁴`, `t*`, `1`, `t*³` over the data portion, coefficients over c0):
+
+- **The `conj(s)³` term**, the PA's compression on a switched mixer's output. At the run's first burst its coefficient is `size·e^(j(angle + 4a))`, with `a` the run's `--leak-lattice` axis angle and `angle` the fleet's (`data/swing_kap_table.json`). At 89_433 and 89_915, where the PA compresses, the size is `η/3·|b + 1.5·b₅·m₄|` from the run's own PA (η 0.740 and 0.394; ideal square waves give 1). Elsewhere it is the fleet's measured floor. At 89_433 the term keeps block 7a's waveform (its envelope term and counter-turning pair); elsewhere it is `conj(s)³` alone.
+- **The breathing of the compression curve**, `β₁|s|²s + β₂|s|⁴s`, sized so that the fit's `t|t|²` and `t|t|⁴` columns swing at the measured ratios to the `conj(t)³` term (vector means over the 24 July radios, `HW_SWING_BREATH`). On real captures the two columns swing in opposite directions. Not at 77_433, where the real one is not coherent.
+
+Both are built from the PA input as block 7a's term is, go through the taps, settling and ripple, are added after the normalisation, and turn with `exp(j·4·2π·(−f_d)·t_j)`.
+
+- At the first burst their sizes are solved from small probes, so that each column's line over the run reads its target. The probes are read through the receive filter, which cuts the regrowth of `|s|²s` and `|s|⁴s` (the received columns carry 0.78 and 0.85 of the unfiltered increment).
+- With the option, block 7a is off at 89_433, and gain 77 gets a swing. At 89_915 and 89_2400 block 7b drops its cubic swing and keeps its data gain step and tap swing. Their measured values hold, on real captures, the `conj(s)³` term's and the breathing's projections, so one joint solve at the first burst sets the step and the taps together with the term and the breathing. Each is read as it was measured: the taps at lags −1 and +1 over the lag-0 tap of the Hammerstein fit (`measure_pa_mod_cubic.py`), and the data's complex gain against the burst without the swing, its phase set on the preamble (`july_fleet_blocks.py pamod`). Their lines are the measured tap swings and gain line. At 89_915 the step falls from 0.0163 to about 0.003 and the tap swings to about 0.6 of the measured ones; the term and the breathing carry the rest of the gain line.
+
+**Checks on twins** (8 radios, one noise-free run of 800 bursts each, every burst read at its clock):
+
+- Without phase noise every column's line reads its target within 0.4 % (`conj(t)³` 0.999–1.004, the two breathing columns 0.999–1.002).
+- Against real July, the four-column fit's swing (columns `t`, `t|t|²`, `t*`, `1`) and the share of it left with `conj(t)³` in the fit: 89_433 0.0431 and 0.62 (real 0.0449 and 0.61); 89_915 0.0214 and 0.32 (0.0215 and 0.34); 89_2400 0.0044 and 0.93 (0.0045 and 0.93); 77_915 0.0019 and 0.43 (0.0019 and 0.50).
+- With phase noise on, the weak columns scatter by 1e-3 to 6e-3 of c0 from burst to burst, and the reads sit 1–6 % high. Readings of real runs carry the same bias.
+- Burst to burst at 89_433 (24 radios × 10 runs × 50 bursts, against real July and against block 7a): the share of the deviation explained by `conj(s)³` alone is 0.919 (block 7a 0.925, real 0.922), and the regrowth swing over the cycle 2.23 dB (2.25, real 2.18). The term's strength on that split reads 2.6 % below real (block 7a 0.4 % above), as the four-column swing does: the term is sized on the six-column reading.
+
 ### 8. ISI (linear response after the PA)
 
 `y[n] = w[n] + Σ c_d·w[n − 5d]` over `d = −1, +1` symbols, with `c_d = A_d·exp(j2π·d·Δf·T)`, `T` = 1 µs. `A_d` is the fleet response (two complex taps per config); `Δf` is `isi_shift_khz`, drawn per run.
@@ -198,6 +223,8 @@ Convolution with a 301-tap complex FIR, one per config, shared by the fleet.
 ### 11. Receiver DC
 
 `+ D·exp(jθ)`, `D` relative to the data-portion rms, drawn per run from the fleet.
+
+- `--no-rx-dc` sets `D` to 0: a constant in the receiver frame fitted together with the leak over each run's bursts stays under −96 dB re the data on the real 433 MHz captures and under −77 dB at 915 and 2400 MHz (no radio shows one).
 
 ### 12. Sampling clock
 
@@ -246,6 +273,10 @@ White noise 45 dB below the in-band noise, present only while a burst is being t
 | `data/static_swing.json` | The four constants of `--static-swing` at 89_433 (real July minus twin), used only with that option. Its `inputs` key holds the md5 of every input. |
 | `data/leak_tail_cal.json` | Leakage gain and fixed tone part per config, used only with `--leak-tail-cal`. |
 | `data/leak_phase.json` | Leakage angle per radio at 433 and 2400 MHz (centre and run-to-run spread), used only with `--leak-phase`. |
+| `data/iq_image_table.json` | The IQ image per radio in six configs (July, version 1): re, im of the image over the data's own gain at the run's first burst in the frame of `leak_lattice_table.json` (turned by twice its axis angle), its spread and parts (`sd_fit`, `sd_clock`, `sd_excess`), its coherence over the runs and `f_img`, the PA's gain for an image from the radio's cubic and quintic; used only with `--hw-image`. |
+| `data/swing_kap_table.json` | The swing's `conj(t)³` term per radio in six configs (July, version 1, a copy of review/hwframe/kap_table.json): re, im over the data's own gain at the run's first burst in the frame of `leak_lattice_table.json` (turned by four times its axis angle), its spread and coherence, the radio's fitted cubic and `a_eff`, and per config the fleet's median size, angle and η; used only with `--hw-swing`. The breathing ratios (`HW_SWING_BREATH` in `synth_dataset.py`) come from the same runs (review/hwframe/swing_ratio2.out). |
+| `data/inburst_dc_table.json` | The leak under the burst (July, version 3), as the burst fit's constant over c0 times \|c0\| (units of the data rms, in the carrier's phase): per radio in six configs `K` (re, im), the residual spread and its parts (`sd_fit`, `sd_clock`, `sd_excess`), and per config the slope on the run's tail vector, in the frame of `leak_lattice_table.json`; used only with `--inburst-leak`. |
+| `data/leak_lattice_table.json` | Leak groups per radio in six configs (July, version 2): weight, centre in the frame of the run's clock, scatter along and across, the radio's swing phase, and per config the clock constant `q0_deg` and the swing phase's run-to-run spread `p_sd_deg`; used only with `--leak-lattice` (77_2400 is in the table but not used). Its `inputs_md5` key holds the md5 of every input. |
 | `data/channels/chan_*.npz` | Channel tap banks for `--channel`. See "Channel banks" below. |
 | `data/repeat_log.json`, `data/fitted_blocks_30BF779_89_433.npz` | Data for the cross-session and fidelity figures. |
 
