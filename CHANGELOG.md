@@ -40,6 +40,18 @@ Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain
 
 `--no-rx-spur` gives the command line's output from before 2026-11-18, with no receiver spur unless `--rx-spur`; since the ninth update of 2026-12-06 `--help-advanced` and `docs/options.md` list it. From Python, `profile_from_log(..., rx_spur=False)` gives the output from before the eighth update of 2026-12-06 at 433 and 2400 MHz, where the receiver spur is now on by default. `generate(..., radio_folder=False)` gives the folder layout from before the ninth update, `<out>/<config>/`; it is also what `write_data=False` needs to replay a set written before then.
 
+## 2026-12-09 (fourth update)
+
+The generator's output is unchanged.
+
+- `examples/multi_session_bursts.py`, an example for multi-session training: synthetic radios over several capture sessions at one of 89_433, 89_915, 77_433 and 77_915.
+  - Each radio's fingerprints are drawn once: the PA terms the chain has at the config, the leak level and the phase-noise level from a normal with the mean and covariance of the 24 measured radios, so every combination a reader can fit has the measured spread; the leak start angle uniform on the circle. Every other per-radio value is the fleet's.
+  - A session adds a part shared by its radios and the radio's own part to the ISI shift, the noise level, receiver DC, burst transient and receiver spur. The noise level is the noise alone; the null tail holds the leak on top of it. The fingerprints move per session by sizes measured between two real sessions, the parts together in the fleet's between-radio shape; the docstring says where each size comes from.
+  - The carrier offset is drawn per run, the same way for every radio.
+  - One seed gives the same radios at every config. The leak level across the bands and the gain-89 cubic's real part across the bands keep the measured fleet's correlation.
+  - Bursts are cut as the measured sets are. Defaults: 50 radios × 2 sessions × 150 runs × 150 bursts, about 118 GB and 8 core-hours per config. `--tiny` runs in seconds and `--dry-run` prints the sizes, the fleet's fingerprint statistics, the radios at risk of the IQ fallback and the free space. A stopped build continues when the same command is run again.
+- `tests/test_multi_session_bursts.py` (slow) with `tests/multi_session_hashes.json`: pinned tiny sets at the four configs, the session and movement draws, the template, the first runs against a longer build, the burst cut, the stops, the worker count, a stopped build continued, the means and covariance of the draws against the measured fleet, the ties across configs, the noise against the drawn level, and the keys of every random stream (no two streams the same).
+
 ## 2026-12-09 (third update)
 
 Default output changes at all six configs, from the command line and from Python: a plain run is the match set, at the user's call. `--no-match-captures` (Python `profile_from_log(..., match_captures=False)`) gives the output of the second update bit for bit; every stored regression case passes as stored with it.

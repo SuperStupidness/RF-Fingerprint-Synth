@@ -102,6 +102,8 @@ The figure scripts in `analysis_scripts/` also run on their own; `fig_wifi_recon
 
 [`examples/labelled_bursts.py`](examples/labelled_bursts.py) is an example for machine-learning users: labelled bursts of several radios, each with its own seed, with the PA and phase-noise spread widened, in the format `classifier_repro/` reads. It is not the recipe behind the radio-identification table below.
 
+[`examples/multi_session_bursts.py`](examples/multi_session_bursts.py) makes synthetic radios over several capture sessions, for multi-session training: by default 50 radios × 2 sessions × 150 runs × 150 bursts (about 118 GB) at one of 89_433, 89_915, 77_433 and 77_915, the same radios at each. The carrier offset is drawn per run and the fingerprints move between sessions by the amounts measured between two real sessions. `--tiny` runs in seconds; `--dry-run` prints the sizes, the fleet's fingerprint statistics, the radios at risk of the IQ fallback and the free space.
+
 ## Signal chain
 
 <p align="center"><img src="figures/signal_chain_flags.png" width="900" alt="Signal chain in block order, as the default (the match set) runs it: transmit path (burst, IQ image, burst transient, phase noise, TX LO leak, PA, gain-89 swing, ISI, band ripple), then the optional channel and the receive path (carrier offset, receiver DC off by default, sampling clock, noise, receiver spur, receive filter, post-filter floor), each block coloured by where its parameters come from, with the options that act on it"></p>
