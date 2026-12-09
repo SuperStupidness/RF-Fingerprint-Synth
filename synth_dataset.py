@@ -2119,6 +2119,7 @@ def _iq_mu_nu(a_db, phi_deg):
 
 # _iq_inverse: the largest image gain |rho_m| / |rho| it will apply (the shipped radios need at most 2.4)
 IQ_INVERSE_MAX_GAIN = 4.0
+NOISE_FREE_SNR_DB = 100.0       # snr_db at or above this asks for no noise: synth_run's noise-budget warning stays quiet
 
 
 def _iq_inverse(rho, x, b, b5):
@@ -2584,6 +2585,7 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
     gate = np.zeros(n_bursts * BURST_SPACING, dtype=np.float32)
     # --hw-swing where the gain-step route stays: its data gain step and tap swings, set at the first burst (below)
     _step_amp, _prof_route = _mod_amp, prof
+    _noise_cut_warned = False               # the noise-budget warning below, once per run
     for j in range(n_bursts):
         b = base
         if _bimg is not None:
@@ -2978,6 +2980,16 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
         # data-portion power, and raised by 1/sum(h^2) for the receive filter.
         tot = 10 ** (-p["snr_db"] / 10.0) / _RX_RETAIN
         eff = tot - 10 ** (_leak_dbc / 10.0) - dc ** 2
+        if eff < tot * 1e-3 and p["snr_db"] < NOISE_FREE_SNR_DB and not _noise_cut_warned:
+            # the leak and DC alone fill the budget, so the noise falls to its floor (1/1000 of the budget, below) and
+            # the null tail holds more than snr_db states. The measured radios' profiles leave room; a hand-built or
+            # drawn profile, with its leak and SNR set apart, can get here. A warning only: the output is unchanged.
+            # An snr_db of NOISE_FREE_SNR_DB or more asks for no noise, where the floor is the point (no warning)
+            warnings.warn(f"{prof.get('radio')}/{prof.get('config')}: the leak ({_leak_dbc:.1f} dBc) and receiver DC "
+                          f"fill the null-tail SNR budget (snr_db {p['snr_db']:.1f} dB), so the noise is cut to 1/1000 "
+                          "of the budget. snr_db is the whole null tail (noise, leak and DC): lower it, or set it from "
+                          "the noise and leak you want (examples/multi_session_bursts.py, tail_snr_db)", stacklevel=2)
+            _noise_cut_warned = True
         ratio = np.mean(np.abs(b) ** 2) / np.mean(
             np.abs(b[DATA_START:DATA_END]) ** 2)
         # gate from the clean envelope, smoothed over ~1 symbol

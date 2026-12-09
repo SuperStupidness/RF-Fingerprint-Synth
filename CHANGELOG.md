@@ -40,6 +40,13 @@ Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain
 
 `--no-rx-spur` gives the command line's output from before 2026-11-18, with no receiver spur unless `--rx-spur`; since the ninth update of 2026-12-06 `--help-advanced` and `docs/options.md` list it. From Python, `profile_from_log(..., rx_spur=False)` gives the output from before the eighth update of 2026-12-06 at 433 and 2400 MHz, where the receiver spur is now on by default. `generate(..., radio_folder=False)` gives the folder layout from before the ninth update, `<out>/<config>/`; it is also what `write_data=False` needs to replay a set written before then.
 
+## 2026-12-09 (fifth update)
+
+The output is unchanged.
+
+- `synth_run` warns, once per run, when the leak and the receiver DC fill the null-tail SNR budget. `snr_db` is the whole null tail (noise, leak and DC); the noise gets what the leak and DC leave of it, floored at 1/1000 of the budget, and the warning says when the floor is taken. The measured radios' profiles do not reach it (24 radios, six configs, 20 runs each: none). A hand-built or drawn profile whose leak and SNR are set apart can. An `snr_db` of 100 dB or more asks for no noise, as the tests' noise-free runs do, and gives no warning. `examples/multi_session_bursts.py` sets `snr_db` from the noise and the leak it wants (`tail_snr_db`).
+- `tests/test_noise_budget.py`: the floor's boundary in closed form at 89_433 and 77_915, the warning moves no draw, and the 24 measured radios' default profiles at all six configs give no warning.
+
 ## 2026-12-09 (fourth update)
 
 The generator's output is unchanged.
