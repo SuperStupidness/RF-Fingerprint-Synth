@@ -65,21 +65,21 @@ def test_gain_fitted_on_data_portion_only():
 
 
 def test_off_by_default():
-    prof, _ = sd.profile_from_log("30BF779", "89_433")
+    prof, _ = sd.profile_from_log("30BF779", "89_433", match_captures=False)
     assert "static_swing" not in prof
 
 
 def test_on_reads_the_data_file():
-    prof, _ = sd.profile_from_log("30BF779", "89_433", static_swing=True)
+    prof, _ = sd.profile_from_log("30BF779", "89_433", static_swing=True, match_captures=False)
     assert set(prof["static_swing"]) == {"co", "ctr", "co2", "ctr2"}
 
 
 @pytest.mark.parametrize("kw", [{"iq_path_cubic": False}, {"pa_mod_full": True}, {"pa_mod": False}])
 def test_stops_without_the_iq_path_block(kw):
     with pytest.raises(SystemExit, match="--static-swing needs the I/Q-path block"):
-        sd.profile_from_log("30BF779", "89_433", static_swing=True, **kw)
+        sd.profile_from_log("30BF779", "89_433", static_swing=True, **kw, match_captures=False)
 
 
 def test_stops_where_not_measured():
     with pytest.raises(SystemExit, match="--static-swing"):
-        sd.profile_from_log("30BF779", "89_2400", static_swing=True)
+        sd.profile_from_log("30BF779", "89_2400", static_swing=True, match_captures=False)

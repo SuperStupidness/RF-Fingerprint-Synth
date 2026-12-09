@@ -12,7 +12,7 @@ python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 2 --bursts 6 --ou
 
 `--config` is `<gain>_<band MHz>`: gain 77 or 89, band 433, 915 or 2400. `--dry-run` prints the profile and variation spec and writes nothing; a normal run prints a short summary. `--list-radios` lists the radios and the configs each has, then exits; other options are ignored. With no options at all the script prints its usage and the quick start, and writes nothing.
 
-One `--seed` gives every radio the same phases, sampling offset, IQ imbalance and SNR, so give each radio of a set its own seed. A relative `--out` is taken from the folder the command is run from; the runs, `profile.json` and `ground_truth.json` go in `<out>/<radio>/<config>/`, so one `--out` holds a set of radios. A radio/config folder that already holds a set (a `profile.json` or a `run_NNN` folder) stops the run before anything is written. Without `--out` the set goes in `New_captures/4QAM_<radio>syn_sweep_<UTC date>_<time>_syn/<config>/`, the layout of a real sweep, which already names the radio.
+One `--seed` gives every radio the same carrier phase, sampling offset and SNR (with `--no-match-captures` also the leak angle and IQ imbalance), so give each radio of a set its own seed. A relative `--out` is taken from the folder the command is run from; the runs, `profile.json` and `ground_truth.json` go in `<out>/<radio>/<config>/`, so one `--out` holds a set of radios. A radio/config folder that already holds a set (a `profile.json` or a `run_NNN` folder) stops the run before anything is written. Without `--out` the set goes in `New_captures/4QAM_<radio>syn_sweep_<UTC date>_<time>_syn/<config>/`, the layout of a real sweep, which already names the radio.
 
 ## Variation
 
@@ -51,11 +51,11 @@ What to watch for when reading a channel run:
 
 ## Closer match to real captures
 
-Opt-in; each brings one block closer to the real radios. A closer match has not always made better training sets (see [`training_sets.md`](training_sets.md)).
+Each brings one block closer to the real radios. Since 2026-12-09 a plain run takes the config's set below (the match set), from the command line and from Python (`profile_from_log`, `match_captures=None`); `--no-match-captures` (`match_captures=False`) gives the chain without them, the default before, and each flag can then be given alone. A closer match has not always made better training sets (see [`training_sets.md`](training_sets.md)).
 
 | Flag | Effect |
 | :--- | :--- |
-| `--match-captures` | The flags below that bring the twins closest to real captures for the config being generated (table under "Closest match to the real captures" in [`training_sets.md`](training_sets.md)). None at 915 MHz. |
+| `--match-captures` | The default: the flags below that bring the twins closest to real captures for the config being generated (table under "Closest match to the real captures" in [`training_sets.md`](training_sets.md)): `--no-rx-dc --hw-frame --leak-pn` at every config, `--leak-lattice --inburst-leak --hw-image --hw-swing` where the lattice runs, and the config's own. A listed flag the run cannot take with the options given is left out and named. `--old-match-captures` gives the list of 2026-11-17 ([`CHANGELOG.md`](../CHANGELOG.md#reproducing-earlier-versions)). |
 | `--pa-quintic` | 89_433, 89_915. Each radio's measured quintic term on top of the cubic (block 6). |
 | `--pa-gain77` | Gain 77. Each radio's small measured cubic in place of 0 (block 6). |
 | `--per-radio-iq-phase` | 77_433. Each radio's measured IQ phase imbalance in place of the fleet draw, applied as given at the modulator, without the inverse calibration (block 2, `data/iq_phase.json`). Amplitude keeps its draw. |
@@ -78,4 +78,4 @@ Opt-in; each brings one block closer to the real radios. A closer match has not 
 
 ## Earlier versions
 
-Options that reproduce earlier versions bit for bit still work but are not listed here or in `-h`; [`CHANGELOG.md`](../CHANGELOG.md) lists them under "Reproducing earlier versions". `--no-pa-mod`, `--pa-77` and `--leak-cal` are accepted as the earlier spellings of `--no-gain89-mod`, `--pa-gain77` and `--leak-tail-cal`. `--leak-before-pa` changes nothing on its own: the leak has entered the PA by default since 2026-12-06. It still stops with `--leak-after-pa`, and where the PA is not the cubic. Runs made before the fourth update of 2026-12-06 with `--iq-at-modulator` or `--iq-before-pa` had the leak after the PA; add `--leak-after-pa` to reproduce them.
+Options that reproduce earlier versions bit for bit still work but are not listed here or in `-h`, apart from `--no-match-captures` above; [`CHANGELOG.md`](../CHANGELOG.md) lists them under "Reproducing earlier versions". `--no-pa-mod`, `--pa-77` and `--leak-cal` are accepted as the earlier spellings of `--no-gain89-mod`, `--pa-gain77` and `--leak-tail-cal`. `--leak-before-pa` changes nothing on its own: the leak has entered the PA by default since 2026-12-06. It still stops with `--leak-after-pa`, and where the PA is not the cubic. Runs made before the fourth update of 2026-12-06 with `--iq-at-modulator` or `--iq-before-pa` had the leak after the PA; add `--leak-after-pa` to reproduce them.

@@ -44,8 +44,8 @@ sys.path.insert(0, str(BASE))
 sys.path.insert(0, str(BASE / "PA_modelling_with_GMP"))
 from cel_signal_gen_lib.core.filter_design import srrc_design
 from cel_signal_gen_lib.impairments.hardware import (
-    add_cfo, add_iq_imbalance, add_symbol_clock_phase, add_phase_noise,
-    add_decimation_filter, _decimation_taps, add_pa_nonlinearity)
+    add_cfo, add_iq_imbalance, add_symbol_clock_phase,
+    add_decimation_filter, add_pa_nonlinearity)
 from cel_signal_gen_lib.impairments.channel import add_awgn_snr
 import channel_bank as _chb                                         # NumPy only
 from rx_spur import add_rx_spur
@@ -556,17 +556,91 @@ _PA_MOD_MODE = set(os.environ.get("SG_PA_MOD_MODE", "data+b+taps").split("+"))
 # 2026-11-17; pa_gain_mod.json 'iq_path_cubic'). Elsewhere the gain-step model stays.
 IQ_PATH_DEFAULT = ("89_433",)
 
-# --match-captures (match_captures=True): per config, the opt-ins that bring the twins' burst features closest
-# to real captures (docs/training_sets.md "Closest match to the real captures", measured 2026-11-17), as profile_from_log
-# keywords. 915 MHz has none measured. --per-radio-transient was tested at 89_2400 and left out.
-MATCH_CAPTURES = {
+# --match-captures (match_captures=True): per config, the opt-ins that bring the twins closest to real captures, as
+# profile_from_log keywords. The list of 2026-11-17 (docs/training_sets.md "Closest match to the real captures": burst
+# features; 915 MHz had none; --per-radio-transient was tested at 89_2400 and left out) is kept for
+# --old-match-captures. From 2026-12-09 the transmitter-frame options (TX_FRAME) join it, at the user's call: no_rx_dc,
+# hw_frame and leak_pn at every config, the four that need --leak-lattice where it runs (not 77_2400). Where the lattice
+# runs it sets the leak's level and angle, so leak_cal and leak_phase stay in the list only for where it cannot
+# (_match_captures). A listed option the run cannot take with the options given is left out and named.
+MATCH_CAPTURES_2026_11_17 = {
     "89_433": ("pa_quintic", "leak_cal", "leak_phase"),
     "89_2400": ("per_radio_pn", "pn_far", "leak_cal", "leak_phase"),
     "77_433": ("pa_77", "leak_cal", "leak_phase"),
     "77_2400": ("pa_77", "per_radio_pn", "pn_far", "leak_cal", "leak_phase"),
 }
+TX_FRAME = ("no_rx_dc", "leak_lattice", "hw_frame", "inburst_leak", "leak_pn", "hw_image", "hw_swing")
+MATCH_CAPTURES = {
+    "89_433": ("pa_quintic", "leak_cal", "leak_phase") + TX_FRAME,
+    "89_915": TX_FRAME,
+    "89_2400": ("per_radio_pn", "pn_far", "leak_cal", "leak_phase") + TX_FRAME,
+    "77_433": ("pa_77", "leak_cal", "leak_phase") + TX_FRAME,
+    "77_915": TX_FRAME,
+    "77_2400": ("pa_77", "per_radio_pn", "pn_far", "leak_cal", "leak_phase", "no_rx_dc", "hw_frame", "leak_pn"),
+}
+# The default of profile_from_log and of the command line: True, the match set (2026-12-09, third update, at the user's
+# call: a plain run, from Python and from the command line alike, is the match set). match_captures=False /
+# --no-match-captures give the plain chain of 8b282b1, the default before.
+MATCH_CAPTURES_BY_DEFAULT = True
 MATCH_FLAGS = {"pa_quintic": "--pa-quintic", "pa_77": "--pa-gain77", "per_radio_pn": "--per-radio-pn",
-               "pn_far": "--pn-far", "leak_cal": "--leak-tail-cal", "leak_phase": "--leak-phase"}
+               "pn_far": "--pn-far", "leak_cal": "--leak-tail-cal", "leak_phase": "--leak-phase",
+               "no_rx_dc": "--no-rx-dc", "leak_lattice": "--leak-lattice", "hw_frame": "--hw-frame",
+               "inburst_leak": "--inburst-leak", "leak_pn": "--leak-pn", "hw_image": "--hw-image",
+               "hw_swing": "--hw-swing"}
+
+
+def _match_captures(cfg_dir: str, radio: str, given: dict) -> tuple:
+    """--match-captures: the config's list less what the run cannot take, as (on, left_out). given holds the
+    profile_from_log arguments the stops of the transmitter-frame options look at. An option left out takes the ones
+    that need it along (leak_lattice: inburst_leak, hw_image, hw_swing; hw_frame: hw_swing). The conditions are those
+    of the stops in profile_from_log, _leak_lattice, _hw_frame, _inburst_leak, _hw_image and _hw_swing; --pa-mod-full
+    leaves the lattice out at either gain, as it would stop it wherever the modulation data has its full parts. A table
+    missing from the data folder (SG_DATA_DIR, e.g. an older refit) leaves its option out too."""
+    mc = MATCH_CAPTURES.get(cfg_dir, ())
+    g, out = given, {}
+
+    def _miss(k, table, fleet=False):
+        """Why the run has no entry in an option's table, or None; looked up only for a listed option."""
+        if k not in mc:
+            return None
+        if not (_setting("DATA") / table).exists():
+            return f"data/{table} not in the data folder"
+        d = _opt_in_json(table, "--match-captures")
+        if fleet:
+            return None if cfg_dir in d.get("fleet", {}) else f"{cfg_dir} not in data/{table}"
+        return None if radio in d["configs"].get(cfg_dir, {}) else f"{radio} not in data/{table}"
+
+    def _drop(k, why):
+        if k in mc and k not in out and not g.get(k):     # an option the user gave stays, and stops as before
+            out[k] = why
+    _pm = _pa_mod_params(cfg_dir)
+    _pm_off = cfg_dir.startswith("89") and (not g["pa_mod"] or (g["no_pa_mod_2400"] and cfg_dir == "89_2400"))
+    _iq = g["iq_after_pa"] or g["iq_before_pa"] or g["iq_at_modulator"] or g["per_radio_iq_phase"]
+    for k, why in (
+            ("leak_lattice", g["old_leakage"] and "not with --old-leakage"),
+            ("leak_lattice", _pm_off and "not with --no-gain89-mod"),
+            ("leak_lattice", (g["pa_mod_full"] or g["pa_mod_shaped"]) and "not with --pa-mod-full or --pa-mod-shaped"),
+            ("leak_lattice", _miss("leak_lattice", "leak_lattice_table.json")),
+            ("hw_frame", g["old_leakage"] and "not with --old-leakage"),
+            ("hw_frame", (_pm is None or "phase_rad" not in _pm) and "no measured swing start for the config"),
+            ("leak_pn", not g["continuous_pn"] and "not with --per-burst-pn"),
+            ("inburst_leak", _miss("inburst_leak", "inburst_dc_table.json")),
+            ("hw_image", _iq and "not with an IQ placement option"),
+            ("hw_image", _miss("hw_image", "iq_image_table.json")),
+            ("hw_swing", (g["pa_mod_full"] or g["pa_mod_shaped"] or g["static_swing"])
+             and "not with --pa-mod-full, --pa-mod-shaped or --static-swing"),
+            ("hw_swing", _miss("hw_swing", "swing_kap_table.json", fleet=True))):
+        if why:
+            _drop(k, why)
+    if "leak_lattice" in out:
+        for k in ("inburst_leak", "hw_image", "hw_swing"):
+            _drop(k, "needs --leak-lattice")
+    if "hw_frame" in out:
+        _drop("hw_swing", "needs --hw-frame")
+    on = tuple(k for k in mc if k not in out)
+    if "leak_lattice" in on or g.get("leak_lattice"):        # the lattice sets the leak's level and angle
+        on = tuple(k for k in on if k not in ("leak_cal", "leak_phase"))
+    return on, out
 
 # --leak-lattice: the configs where the leak's link to the swing passed (review/leakiq, table version 2, 2026-12-08).
 # 77_2400 is measured but left out: its groups do not sit on the one-step lattice and its link is the weakest
@@ -939,12 +1013,12 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
                      fleet_pa_mod_size=False, pa_quintic=False, pa_mod_shaped=False,
                      pn_far=False, leak_cal=False, pa_77=False, rx_tail_fir=False,
                      leak_phase=False, channel=None, channel_per_burst=False,
-                     channel_fade=False, iq_path_cubic=None, zero_gap=False, match_captures=False,
+                     channel_fade=False, iq_path_cubic=None, zero_gap=False, match_captures=None,
                      pn_sample_rate=False, pn_nyquist_half=False, static_swing=False,
                      per_radio_iq_phase=False, iq_before_pa=False, iq_at_modulator=False,
                      leak_before_pa=False, iq_after_pa=False, leak_after_pa=False, old_pn_level=False,
                      leak_lattice=False, no_rx_dc=False, hw_frame=False, inburst_leak=False, leak_pn=False,
-                     hw_image=False, hw_swing=False):
+                     hw_image=False, hw_swing=False, old_match_captures=False):
     """Device profile + variation spec for one radio/config.
 
     Run-level values come from the characterisation log, waveform-level fits
@@ -952,16 +1026,37 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
     (default): only device-fixed impairments stay per radio, the rest are
     drawn from the fleet (_fleet_nuisance). The other flags select earlier
     models; see the CLI help. rx_spur None (default): the receiver spur at the configs in RX_SPUR_DEFAULT, as on
-    the command line; False gives the Python output from before 2026-12-06 there."""
+    the command line; False gives the Python output from before 2026-12-06 there. match_captures None (default):
+    MATCH_CAPTURES_BY_DEFAULT, the match set; False gives the plain chain, the default before 2026-12-09 (third update)."""
     cfg_dir = config.lstrip("g")
     cfg_key = f"g{cfg_dir}"
     if rx_spur is None:
         rx_spur = cfg_dir in RX_SPUR_DEFAULT
+    if match_captures is None:
+        match_captures = MATCH_CAPTURES_BY_DEFAULT
+    if old_match_captures and not match_captures:
+        raise SystemExit("--old-match-captures picks the 2026-11-17 list of the match set; not with --no-match-captures")
+    _mc_left = {}
     if match_captures:              # this config's closest-match opt-ins, on top of any given explicitly
-        _mc = MATCH_CAPTURES.get(cfg_dir, ())
+        if old_match_captures:      # --old-match-captures: the list of 2026-11-17, as before 2026-12-09
+            _mc = MATCH_CAPTURES_2026_11_17.get(cfg_dir, ())
+        else:
+            _mc, _mc_left = _match_captures(cfg_dir, radio, dict(
+                pa_mod=pa_mod, no_pa_mod_2400=no_pa_mod_2400, old_leakage=old_leakage, pa_mod_full=pa_mod_full,
+                pa_mod_shaped=pa_mod_shaped, static_swing=static_swing, continuous_pn=continuous_pn,
+                iq_after_pa=iq_after_pa, iq_before_pa=iq_before_pa, iq_at_modulator=iq_at_modulator,
+                per_radio_iq_phase=per_radio_iq_phase, no_rx_dc=no_rx_dc, leak_lattice=leak_lattice,
+                hw_frame=hw_frame, inburst_leak=inburst_leak, leak_pn=leak_pn, hw_image=hw_image, hw_swing=hw_swing))
         assert set(_mc) <= set(MATCH_FLAGS), _mc
         pa_quintic = pa_quintic or "pa_quintic" in _mc
         pa_77 = pa_77 or "pa_77" in _mc
+        no_rx_dc = no_rx_dc or "no_rx_dc" in _mc
+        leak_lattice = leak_lattice or "leak_lattice" in _mc
+        hw_frame = hw_frame or "hw_frame" in _mc
+        inburst_leak = inburst_leak or "inburst_leak" in _mc
+        leak_pn = leak_pn or "leak_pn" in _mc
+        hw_image = hw_image or "hw_image" in _mc
+        hw_swing = hw_swing or "hw_swing" in _mc
         # under --pn-sample-rate the curve itself reaches past 500 kHz, so the list drops --pn-far
         _mc = tuple(k for k in _mc if not (pn_sample_rate and k == "pn_far"))
         pn_far = pn_far or "pn_far" in _mc
@@ -971,6 +1066,8 @@ def profile_from_log(radio, config="77_433", radial_filler=False,
             per_radio_pn = True
         print(f"  --match-captures at {cfg_dir}: "
               + (" ".join(MATCH_FLAGS[k] for k in _mc) if _mc else "none measured for this config"))
+        if _mc_left:
+            print("  --match-captures left out: " + "; ".join(f"{MATCH_FLAGS[k]} ({v})" for k, v in _mc_left.items()))
     log = json.loads(_setting("LOG").read_text())
     _subset = _setting("SG_SUBSET")
     rows = [v for k, v in log.items()
@@ -2592,10 +2689,11 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
             # small probes so that the run's line at that rate in the six-column fit reads its target: conj(t)^3 over
             # c0 for the term, t|t|^2 and t|t|^4 over c0 for the breathing
             _src = _pa_in if _bq is None else _bq
-            _wave = lambda k: _iq_path_wave(k, _src, _phi, _hs["wave"], _pa_par, _pa_in, taps, lags,  # noqa: E731
-                                            _set_phase, _rip_fir)
-            _bwave = lambda k, q: _breath_wave(k, _src, _phi, _pa_par, _pa_in, taps, lags,  # noqa: E731
-                                               _set_phase, _rip_fir, q)
+            # this burst's values bound as defaults (each helper below is used only in this loop pass)
+            _wave = lambda k, _src=_src, _phi=_phi, _pa_par=_pa_par, _pa_in=_pa_in: _iq_path_wave(  # noqa: E731
+                k, _src, _phi, _hs["wave"], _pa_par, _pa_in, taps, lags, _set_phase, _rip_fir)
+            _bwave = lambda k, q, _src=_src, _phi=_phi, _pa_par=_pa_par, _pa_in=_pa_in: _breath_wave(  # noqa: E731
+                k, _src, _phi, _pa_par, _pa_in, taps, lags, _set_phase, _rip_fir, q)
             if j == 0 and _rot is not None:
                 # where the gain-step route stays (89_915, 89_2400): one joint solve. Unknowns: kap (the conj(s)^3
                 # term), beta1, beta2 (the breathing), and the route's data gain step and its two tap swings, all per
@@ -2620,7 +2718,7 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
                 _H = np.stack(_hc, 1)[_sh_]
                 _ds, _ps = slice(DATA_START, DATA_END), slice(0, DATA_START)
 
-                def _reads(y):
+                def _reads(y, _H=_H, _sh_=_sh_, _y0=_y0, _ds=_ds, _ps=_ps):
                     yr = np.convolve(y, _rx_fir, mode="same")
                     c = _burst_fit_cols6(np.array([yr]), tx)[:, 0]
                     h = np.linalg.lstsq(_H, y[_sh_], rcond=None)[0]
@@ -2631,20 +2729,21 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
                 _r0 = _reads(_b0r)
                 _sw0 = dict(zip(prof["pa_mod"]["tap_swing_lags"], prof["pa_mod"]["tap_swing"]))
 
-                def _tap_probe(d, x):
+                def _tap_probe(d, x, _b_pa=_b_pa, _pa_in=_pa_in, _pa_par=_pa_par):
                     q = dict(prof, pa_mod=dict(prof["pa_mod"], tap_swing=[[1.0, 0.0] if int(k) == d else [0.0, 0.0]
                                                                            for k in prof["pa_mod"]["tap_swing_lags"]]))
                     return _swing_chain(_b_pa, _pa_in, _pa_par, x, q, True, _inband, taps, lags, _set_phase, _rip_fir)
 
-                def _step_probe(x):
+                def _step_probe(x, _b0r=_b0r):
                     y = _b0r.copy()
                     y[DATA_START:] = y[DATA_START:] * (1.0 + x)
                     return y
 
-                _unk = [lambda x: _b0r + _wave(x)]
+                _unk = [lambda x, _b0r=_b0r, _wave=_wave: _b0r + _wave(x)]
                 _rows, _tgt = [0], [_hs_t]
                 if _hs_bt is not None:
-                    _unk += [lambda x: _b0r + _bwave(x, 1), lambda x: _b0r + _bwave(x, 2)]
+                    _unk += [lambda x, _b0r=_b0r, _bwave=_bwave: _b0r + _bwave(x, 1),
+                             lambda x, _b0r=_b0r, _bwave=_bwave: _b0r + _bwave(x, 2)]
                     _rows += [1, 2]
                     _tgt += list(_hs_bt)
                 _taps_on = bool(prof.get("pa_mod_swing")) and "taps" in _PA_MOD_MODE
@@ -2789,7 +2888,7 @@ def synth_run(prof, var, rng, state, n_bursts, data_symbols=None, first_burst=0)
             if _rip_fir is not None:
                 _dl = np.convolve(_dl, _rip_fir, mode="same")
             b = b + _dl / _n
-        def _after_ripple(x):
+        def _after_ripple(x, _rot=_rot, _step_amp=_step_amp):     # this burst's phasor and step, bound here
             # PA gain modulation, after the normalisation (which would remove its
             # magnitude): a step in the data portion's complex gain at DATA_START
             if _rot is not None and "data" in _PA_MOD_MODE and _iqc is None:
@@ -3298,8 +3397,9 @@ def main(argv=None):
     g.add_argument("--runs", type=int, default=50, help="runs to write, one capture file each (default 50)")
     g.add_argument("--bursts", type=int, default=762, help="bursts per run (default 762, as in a real capture)")
     g.add_argument("--seed", type=int, default=0,
-                   help="seed of the random draws (default 0). One seed gives every radio the same phases, sampling "
-                        "offset, IQ imbalance and SNR, so give each radio of a set its own seed")
+                   help="seed of the random draws (default 0). One seed gives every radio the same carrier phase, "
+                        "sampling offset and SNR (with --no-match-captures also the leak angle and IQ imbalance), so "
+                        "give each radio of a set its own seed")
     g.add_argument("--out", default=None,
                    help="output folder; the runs, profile.json and ground_truth.json go in <out>/<radio>/<config>/, "
                         "which must not hold a set already, so one --out holds a set of radios. A relative path is "
@@ -3362,12 +3462,15 @@ def main(argv=None):
 
     g = ap.add_argument_group("closer match to real captures (opt-in; docs/training_sets.md says what each "
                               "does to twin-trained nets)")
-    g.add_argument("--match-captures", action="store_true",
-                   help=S("this config's options that bring the twins closest to real captures",
-                     "this config's options below that bring the twins' burst features closest to real "
-                        "captures: " + "; ".join(f"{c} " + " ".join(MATCH_FLAGS[k] for k in v)
-                                                 for c, v in MATCH_CAPTURES.items())
-                        + "; none at 915 MHz"))
+    g.add_argument("--match-captures", dest="match_captures", action="store_const", const=True, default=None,
+                   help=S("on by default: this config's options that bring the twins closest to real captures",
+                     "on by default (2026-12-09): this config's options below that bring the twins closest to real "
+                        "captures: --no-rx-dc "
+                        "--hw-frame --leak-pn everywhere; --leak-lattice --inburst-leak --hw-image --hw-swing "
+                        "where the lattice runs (not 77_2400); 89_433 --pa-quintic; 89_2400 --per-radio-pn "
+                        "--pn-far; 77_433 --pa-gain77; 77_2400 --pa-gain77 --per-radio-pn --pn-far "
+                        "--leak-tail-cal --leak-phase. An option the run cannot take with the others given is "
+                        "left out and named"))
     g.add_argument("--pa-quintic", action="store_true",
                    help=A("89_433, 89_915: add each radio's measured quintic, u + b u|u|^2 + b5 u|u|^4 "
                         "(pa_quintic.json). Off = the cubic alone"))
@@ -3487,6 +3590,9 @@ def main(argv=None):
                "--zero-gap", "--pn-nyquist-half"):
         ap.add_argument(_f, action="store_true", help=H)
     ap.add_argument("--no-radio-folder", action="store_true", help=H)  # <out>/<config>/: before 2026-12-06 (ninth)
+    ap.add_argument("--old-match-captures", action="store_true", help=H)  # the 2026-11-17 list: before 2026-12-09
+    ap.add_argument("--no-match-captures", dest="match_captures", action="store_const", const=False,
+                    help=H)                 # the plain chain: the default before 2026-12-09 (third update)
     if not args:
         ap.print_usage(sys.stderr)
         ap.exit(2, "\nno options given, nothing written. Quick start:\n"
@@ -3528,7 +3634,8 @@ def main(argv=None):
                                      rx_tail_fir=a.rx_tail_fir, leak_phase=a.leak_phase,
                                      channel=a.channel, channel_per_burst=a.channel_per_burst,
                                      channel_fade=a.channel_fade, iq_path_cubic=a.iq_path_cubic,
-                                     zero_gap=a.zero_gap, match_captures=a.match_captures,
+                                     zero_gap=a.zero_gap,
+                                     match_captures=a.match_captures,
                                      pn_sample_rate=a.pn_sample_rate, pn_nyquist_half=a.pn_nyquist_half,
                                      static_swing=a.static_swing, per_radio_iq_phase=a.per_radio_iq_phase,
                                      iq_before_pa=a.iq_before_pa, iq_at_modulator=a.iq_at_modulator,
@@ -3536,7 +3643,7 @@ def main(argv=None):
                                      leak_after_pa=a.leak_after_pa, old_pn_level=a.old_pn_level,
                                      leak_lattice=a.leak_lattice, no_rx_dc=a.no_rx_dc, hw_frame=a.hw_frame,
                                      inburst_leak=a.inburst_leak, leak_pn=a.leak_pn, hw_image=a.hw_image,
-                                     hw_swing=a.hw_swing)
+                                     hw_swing=a.hw_swing, old_match_captures=a.old_match_captures)
     if a.dry_run:
         print(_notes.getvalue(), end="")
         describe(prof, var)

@@ -14,8 +14,8 @@ Named inputs and expected outputs (QUICK = the README's quick start: 30BF7B6, 77
     With it two radios meet again and the second stops, the message naming both and --out <out>/<radio>; the first
     set's files keep their md5. write_data=False replays a set in either layout, given the same radio_folder
   3 a normal run prints a short summary: at most 10 lines, the carrier, "options: none", "run 2/2" with the size to
-    one decimal, the folder; the last line names it. With --match-captures at 89_433 the expansion line and
-    "options: --match-captures" are printed. --dry-run prints the parameter table
+    one decimal, the folder; the last line names it. With --match-captures at 89_433 the expansion line (the list
+    of 2026-12-09) and "options: --match-captures" are printed. --dry-run prints the parameter table
   4 -h shows the basics, variation, optional blocks and --match-captures, not the twelve other closer-match options
     nor --no-rx-spur, in at most 70 lines; --help-advanced shows those and everything -h shows; hidden options in
     neither. "1 run of 2 bursts" in the summary. The receive SigMF annotation counts the samples in the file, at most
@@ -50,7 +50,8 @@ ADVANCED = TWELVE + ("--no-rx-spur",           # listed by --help-advanced only 
                      "--leak-lattice", "--no-rx-dc", "--hw-frame", "--inburst-leak", "--leak-pn", "--hw-image",
                      "--hw-swing")
 HIDDEN = ("--iq-after-pa", "--leak-after-pa", "--gain-step-mod", "--zero-gap", "--old-pn-level",
-          "--leak-before-pa", "--fleet-pn", "--per-burst-pn", "--no-radio-folder")
+          "--leak-before-pa", "--fleet-pn", "--per-burst-pn", "--no-radio-folder", "--old-match-captures",
+          "--no-match-captures")
 
 
 def _quiet(f, *a, **k):
@@ -142,6 +143,8 @@ def _four(root):
 
 @pytest.mark.slow                    # three sets written, one of them from the command line
 def test_earlier_layout_restored(tmp_path):
+    """Python's generate and the command line take the same default (the match set since 2026-12-09), so the three
+    sets are of one chain."""
     new = _gen("30BF7B6", tmp_path / "new")
     old = _gen("30BF7B6", tmp_path / "old", radio_folder=False)
     _run_main(["--radio", "30BF7B6", "--config", "77_433", "--runs", "1", "--bursts", "2", "--no-radio-folder",
@@ -183,7 +186,10 @@ def test_normal_run_summary(tmp_path):
 def test_match_captures_summary(tmp_path):
     out = _run_main(["--radio", "30BF7B6", "--config", "89_433", "--runs", "1", "--bursts", "2", "--match-captures",
                      "--out", str(tmp_path)])
-    assert "--match-captures at 89_433: --pa-quintic --leak-tail-cal --leak-phase" in out, out
+    # the list of 2026-12-09: the transmitter-frame options joined, and the lattice sets the leak's level and angle in
+    # place of --leak-tail-cal --leak-phase (before: "--pa-quintic --leak-tail-cal --leak-phase", --old-match-captures)
+    assert ("--match-captures at 89_433: --pa-quintic --no-rx-dc --leak-lattice --hw-frame --inburst-leak --leak-pn "
+            "--hw-image --hw-swing") in out, out
     assert "options: --match-captures" in out and ": 1 run of 2 bursts," in out, out
 
 

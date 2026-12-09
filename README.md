@@ -41,7 +41,7 @@ python synth_dataset.py --radio 30BF7B6 --config 77_433 --runs 2 --bursts 6 --ou
 
 `--config` is `<gain>_<band MHz>`: gain 77 or 89, band 433, 915 or 2400. `python synth_dataset.py --list-radios` lists the radios and their configs.
 
-One `--seed` gives every radio the same phases, sampling offset, IQ imbalance and SNR, so give each radio of a set its own seed.
+One `--seed` gives every radio the same carrier phase, sampling offset and SNR (with `--no-match-captures` also the leak angle and IQ imbalance), so give each radio of a set its own seed.
 
 `--dry-run` prints the profile and variation spec and writes nothing; a normal run prints a short summary. The other options come in three groups. `python synth_dataset.py -h` lists the first two and `--match-captures`; `--help-advanced` lists every option. [`docs/options.md`](docs/options.md) describes each option.
 
@@ -49,7 +49,7 @@ One `--seed` gives every radio the same phases, sampling offset, IQ imbalance an
 | :--- | :--- | :--- |
 | Variation | What is per radio and what is drawn from the fleet. | `--per-radio-nuisance`, `--per-radio-pn`, `--per-radio-transient`, `--snr-drop-db` |
 | Optional blocks | Blocks to turn off, or to add where they are off by default. | `--no-gain89-mod`, `--rx-spur`, `--channel`, `--channel-per-burst`, `--channel-fade` |
-| Closer match to real captures | Opt-in; each brings one block closer to the real radios. | `--match-captures` turns on the ones measured for the config. |
+| Closer match to real captures | On by default since 2026-12-09 (the match set): each brings one block closer to the real radios. | A plain run takes the config's set, as `--match-captures` did; `--no-match-captures` gives the chain without them, the default before. |
 
 ### Output layout
 
@@ -104,22 +104,25 @@ The figure scripts in `analysis_scripts/` also run on their own; `fig_wifi_recon
 
 ## Signal chain
 
-<p align="center"><img src="figures/signal_chain_flags.png" width="900" alt="Signal chain in block order: transmit path (burst, IQ imbalance, burst transient, phase noise, TX leakage, PA, gain-89 modulation, ISI, band ripple), then the optional channel and the receive path (carrier offset, receiver DC, sampling clock, noise, receiver spur, receive filter, post-filter floor), each block coloured by where its parameters come from, with the options that act on it"></p>
+<p align="center"><img src="figures/signal_chain_flags.png" width="900" alt="Signal chain in block order, as the default (the match set) runs it: transmit path (burst, IQ image, burst transient, phase noise, TX LO leak, PA, gain-89 swing, ISI, band ripple), then the optional channel and the receive path (carrier offset, receiver DC off by default, sampling clock, noise, receiver spur, receive filter, post-filter floor), each block coloured by where its parameters come from, with the options that act on it"></p>
 
-Blocks are numbered in the order the generator applies them and coloured by where their parameters come from by default: per radio, drawn from the fleet each run, fixed for the fleet, or the receiver's. Dashed blocks are off unless their option is given. The options beside a block are the ones that act on it. [`docs/signal_chain.md`](docs/signal_chain.md) gives the model of each block. Since 2026-12-06 the IQ block sits at the modulator and the leak enters the PA with the burst; `--iq-after-pa --leak-after-pa` give the earlier order.
+Blocks are numbered in the order the generator applies them and coloured by where their parameters come from by default: per radio, drawn from the fleet each run, fixed for the fleet, or the receiver's. Dashed blocks are off unless their option is given. The options beside a block are the ones that act on it. In the default (the match set) the IQ image, the LO leak and the gain-89 swing are terms of the transmitter's I/Q frame that turn against the data with one clock ([`docs/transmitter_frame.md`](docs/transmitter_frame.md)), and the receiver adds no DC; the note under the figure says what `--no-match-captures` gives. [`docs/signal_chain.md`](docs/signal_chain.md) gives the model of each block. Since 2026-12-06 the IQ block sits at the modulator and the leak enters the PA with the burst; `--iq-after-pa --leak-after-pa` give the earlier order.
 
 ### Fingerprint-only variation (default)
 
-Impairments that keep a radio's identity when it is re-captured weeks later stay per radio. The rest are shared by the fleet or drawn from it on every run.
+Impairments that keep a radio's identity when it is re-captured weeks later stay per radio. The rest are shared by the fleet or drawn from it on every run. With the match set (the default); "where the lattice runs" is every config but 77_2400:
 
 | Per radio (fingerprint) | Drawn from the fleet each run |
 | :--- | :--- |
 | Carrier and clock offset, spread widened by the in-session drift | ISI shift (`isi_shift_khz`) |
-| TX LO leakage | IQ imbalance |
-| PA cubic | Receiver DC |
-| Phase-noise curve of the five radios with fast phase noise, at 89_2400 | SNR, uniform from 10 dB below the fleet's 10th percentile to its 90th percentile |
-| Gain-89 modulation at 89_433: its strength, through the PA cubic, and the counter-rotating pair | Burst-transient level (`transient_level_deg`) |
-| | Phase-noise curve: the fleet's median, for every other radio and config |
+| TX LO leak: its steady part, its DC-correction states one converter step apart and the leak under the burst, where the lattice runs; elsewhere its level and angle | The leak's DC-correction state, picked per run with the radio's measured weights |
+| IQ image, where the lattice runs | IQ imbalance at 77_2400 |
+| PA cubic; its quintic at 89_433; its small cubic at gain 77 | The capture delay, which sets where the leak, the image and the gain-89 swing start their turn |
+| Phase-noise curve at 2400 MHz | SNR, uniform from 10 dB below the fleet's 10th percentile to its 90th percentile |
+| Gain-89 swing: its size through the PA at 89_433 and 89_915, and at 89_433 the counter-turning pair | Burst-transient level (`transient_level_deg`) |
+| | Phase-noise curve: the fleet's median at 433 and 915 MHz |
+
+No receiver DC is added, as on the real captures. With `--no-match-captures` the table of the earlier default holds: the leak's level and angle, the IQ imbalance and the receiver DC drawn per run, and the radio's own phase-noise curve only for the five radios with fast phase noise at 89_2400.
 
 ## Results
 

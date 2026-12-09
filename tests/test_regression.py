@@ -40,8 +40,9 @@ def _json_md5(path, drop=(), records=()):
 
 
 def _check_reads(c):
+    """md5 of each data file the case reads, its CRLF read as LF: git stores LF, a Windows checkout may hold CRLF."""
     for f, want in c.get("reads", {}).items():
-        got = hashlib.md5((G / f).read_bytes()).hexdigest()
+        got = hashlib.md5((G / f).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
         assert got == want, f"hashes recorded with {f} md5 {want}; it is now {got}"
 
 

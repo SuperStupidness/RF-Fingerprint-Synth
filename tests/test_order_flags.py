@@ -90,7 +90,7 @@ def _quiet(f, *a, **k):
 
 
 def _prof(radio, cfg, **kw):
-    return _quiet(sd.profile_from_log, radio, cfg, **kw)
+    return _quiet(sd.profile_from_log, radio, cfg, match_captures=False, **kw)
 
 
 def _burst(seed=1):
@@ -255,7 +255,7 @@ def test_profile_keys_and_stops():
 @pytest.mark.slow                    # subprocess runs, a few seconds each
 def test_cli_pairs():
     env = dict(os.environ, MKL_NUM_THREADS="1")
-    base = [sys.executable, str(G / "synth_dataset.py"), "--radio", "30BF779", "--runs", "1", "--dry-run"]
+    base = [sys.executable, str(G / "synth_dataset.py"), "--no-match-captures", "--radio", "30BF779", "--runs", "1", "--dry-run"]
     runs = [["--config", "89_433", "--leak-tail-cal", "--leak-phase", "--pa-quintic"],
             ["--config", "89_433", "--iq-after-pa", "--leak-after-pa"],
             ["--config", "77_433", "--leak-before-pa", "--pa-gain77", "--iq-before-pa"],

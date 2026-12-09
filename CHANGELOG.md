@@ -30,6 +30,8 @@ These options still work but are left out of `-h` and the option tables in `docs
 | `--leak-after-pa` | the leak added after the PA only, without the PA's cross terms | 2026-12-06 |
 | `--old-pn-level` | 30ECB71's 89_433 phase-noise level with its failed run-60 fit in the mean, so every radio keeps its own level at 89_433 | 2026-12-06 (fifth update) |
 | `--no-radio-folder` | the set written to `<out>/<config>/`, without the radio's folder | 2026-12-06 (ninth update) |
+| `--old-match-captures` | with `--match-captures`: its list of 2026-11-17, without the transmitter-frame options | 2026-12-09 (second update) |
+| `--no-match-captures` | the chain without the match set; Python `profile_from_log(..., match_captures=False)` | 2026-12-09 (third update) |
 | `--radial-filler` | adds the unmodelled radial remainder; never the default | — |
 
 The options add up: output from before an earlier date also needs every option dated after it, for example `--gain-step-mod --zero-gap` for the 2026-11-15 output at 89_433, and `--old-pn-level --iq-after-pa --leak-after-pa` for the output from before the fourth update of 2026-12-06. Runs made before the fourth update of 2026-12-06 with `--iq-at-modulator` or `--iq-before-pa` had the leak after the PA; add `--leak-after-pa` to reproduce them.
@@ -37,6 +39,44 @@ The options add up: output from before an earlier date also needs every option d
 Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured. From 2026-12-06 `--leak-before-pa` changes nothing on its own: the leak enters the PA by default. It still stops with `--leak-after-pa`, and where the PA is not the cubic.
 
 `--no-rx-spur` gives the command line's output from before 2026-11-18, with no receiver spur unless `--rx-spur`; since the ninth update of 2026-12-06 `--help-advanced` and `docs/options.md` list it. From Python, `profile_from_log(..., rx_spur=False)` gives the output from before the eighth update of 2026-12-06 at 433 and 2400 MHz, where the receiver spur is now on by default. `generate(..., radio_folder=False)` gives the folder layout from before the ninth update, `<out>/<config>/`; it is also what `write_data=False` needs to replay a set written before then.
+
+## 2026-12-09 (third update)
+
+Default output changes at all six configs, from the command line and from Python: a plain run is the match set, at the user's call. `--no-match-captures` (Python `profile_from_log(..., match_captures=False)`) gives the output of the second update bit for bit; every stored regression case passes as stored with it.
+
+### Changed
+
+- **The default is the match set.** `MATCH_CAPTURES_BY_DEFAULT` is True, and `profile_from_log(match_captures=None)`, the default, takes it at call time, so the command line, `profile_from_log` and `generate` give the same captures for one radio, config and seed. The set per config is the second update's (below). Hand-built profiles are not touched.
+- `--match-captures` is accepted and changes nothing. `--old-match-captures` works without it and stops with `--no-match-captures`.
+- Scripts that built a stored result through `profile_from_log` or the command line before this update need `match_captures=False` or `--no-match-captures` to build it again. In this repository `analysis_scripts/continuous_pn_roundtrip.py` and `analysis_scripts/fig_input_distributions.py` pass it.
+- `figures/signal_chain_flags.png` redrawn in the default (`analysis_scripts/fig_signal_chain.py`); README, `docs/options.md`, `docs/signal_chain.md`, `docs/training_sets.md` and `docs/transmitter_frame.md` describe the default; `getting_started.ipynb` rerun.
+
+### Tests
+
+- `tests/regression_hashes.json`: `--no-match-captures` in the common arguments; no stored hash changes.
+- Tests that pin the plain chain pass `match_captures=False` or `--no-match-captures` at the call or its helper; nothing else in them changes.
+- `tests/test_new_user.py`, one seed for two radios, now tested twice. On the plain chain (`match_captures=False`) the two radios share what they shared before: the carrier phase, sampling offset, leak angle, receiver-DC phase, IQ imbalance and SNR. In the default they share the carrier phase, sampling offset and SNR, and no longer the leak angle, which is the radio's own; at the lattice configs the image, the radio's own, replaces the IQ imbalance. The `--seed` help text, the README and `docs/options.md` say both halves, and the help test reads the new wording.
+- `tests/test_cli_output.py`: the earlier-layout test's docstring says that Python and the command line now take the same default.
+- `tests/test_match_captures.py`: the default equals the config's explicit list from Python and from the command line, and the opt-out equals the plain chain.
+
+## 2026-12-09 (second update)
+
+`--match-captures` takes the transmitter-frame options, at the user's call, so its output changes at all six configs. `--old-match-captures` with it gives the earlier output bit for bit. Without `--match-captures` nothing changes: every stored regression case passes as stored.
+
+### Changed
+
+- **`--match-captures`** (Python `match_captures=True`) adds `--no-rx-dc --hw-frame --leak-pn` at every config and `--leak-lattice --inburst-leak --hw-image --hw-swing` where the lattice runs (89_433, 89_915, 89_2400, 77_433, 77_915; not 77_2400). The lists: 89_433 `--pa-quintic` and the seven; 89_915 and 77_915 the seven; 89_2400 `--per-radio-pn --pn-far` and the seven; 77_433 `--pa-gain77` and the seven; 77_2400 `--pa-gain77 --per-radio-pn --pn-far --leak-tail-cal --leak-phase --no-rx-dc --hw-frame --leak-pn`. Where the lattice runs it sets each run's leak level and angle, so `--leak-tail-cal` and `--leak-phase` leave the list there (with the lattice they change nothing in the IQ or the ground truth; profile.json recorded them).
+  - A listed option the run cannot take with the options given is left out, with the options that need it, and a second line names each with its reason, as `--pn-sample-rate` already drops `--pn-far`. The conditions are those of the options' own stops: `--old-leakage` (the lattice and `--hw-frame`), `--no-gain89-mod` at gain 89, `--pa-mod-full` or `--pa-mod-shaped` (the lattice, `--hw-swing`), `--static-swing` (`--hw-swing`), an IQ placement option (`--hw-image`), `--per-burst-pn` (`--leak-pn`), a radio missing from a table, a table missing from the data folder (an older `SG_DATA_DIR` folder, such as the held-out fit of 2026-12-06, has none of the four). Where the lattice is left out, `--leak-tail-cal` and `--leak-phase` stay in the list. An option given explicitly is never left out; it stops as before.
+  - `MATCH_CAPTURES_BY_DEFAULT` (False here) is what a command-line run without the option takes, and the hidden `--no-match-captures` gives the plain chain whatever it says. Both leave the output as it was; the third update turns the default on.
+  - Checked on 30BF7B6, two runs of three bursts, seeds 5 and 11, six configs: `--match-captures` gives the bytes of its explicit list (IQ, profile.json, ground_truth.json, SigMF meta apart from its time stamp); with `--old-match-captures` the bytes of 8b282b1's `--match-captures`; without it the bytes of 8b282b1. Ten conflict cases each equal their reduced explicit list.
+  - The measured gaps under "Closest match to the real captures" in `docs/training_sets.md` were measured with the list of 2026-11-17.
+- **Table pins read LF.** The md5 pins of `data/inburst_dc_table.json`, `iq_image_table.json`, `leak_lattice_table.json` and `swing_kap_table.json` in their tests, and the `reads` pins of `tests/regression_hashes.json` (`pn_curves_fs.json`, `static_swing.json`, `iq_phase.json`), hash the file with CRLF read as LF. Git stores LF; a Windows checkout holds CRLF, a clone without conversion LF, and the pins were of the CRLF bytes, so a clone without conversion failed them. New pins: 37389775, 41c40886, f3dcfef9, 31bc4dea; c11d1655, 7a98f350, 33256c95. The data files are unchanged.
+- The `--hw-swing` solve's helpers take the burst's values as default arguments (ruff B023), and two unused imports are gone. The output is unchanged: with every option on, the six configs give 8b282b1's bytes.
+
+### Tests
+
+- `tests/test_match_captures.py`: each config's list against its explicit options and the list of 2026-11-17, the stop of `--old-match-captures` alone, six conflict cases, an explicit option that still stops, a data folder without the four tables, the command line's default, and one run's IQ.
+- `tests/test_cli_output.py`: the expansion line at 89_433 is the new list; `--old-match-captures` is hidden.
 
 ## 2026-12-09
 

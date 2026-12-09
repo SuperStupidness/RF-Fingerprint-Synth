@@ -22,23 +22,24 @@ sys.path.insert(0, str(G))
 import synth_dataset as sd  # noqa: E402
 
 RADIO = "30BF796"
-TABLE_MD5 = "20bf52aa59742ff5ffb8b32e1a4b1dec"
+TABLE_MD5 = "41c408861dd5e867937f6fe1247e054d"      # md5 of the LF bytes (git's); CRLF checkouts are read as LF
 NEW = ("img_re", "img_im", "img_scatter_re", "img_scatter_im", "img_rho0_re", "img_rho0_im")
 
 
 def _prof(cfg, img=True, **kw):
     with contextlib.redirect_stdout(io.StringIO()):
-        return sd.profile_from_log(RADIO, cfg, leak_lattice=True, hw_image=img, **kw)
+        return sd.profile_from_log(RADIO, cfg, leak_lattice=True, hw_image=img, **kw, match_captures=False)
 
 
 def test_table_md5():
-    assert hashlib.md5((G / "data" / "iq_image_table.json").read_bytes()).hexdigest() == TABLE_MD5
+    b = (G / "data" / "iq_image_table.json").read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.md5(b).hexdigest() == TABLE_MD5
 
 
 def test_stops():
     with pytest.raises(SystemExit):
         with contextlib.redirect_stdout(io.StringIO()):
-            sd.profile_from_log(RADIO, "89_433", hw_image=True)
+            sd.profile_from_log(RADIO, "89_433", hw_image=True, match_captures=False)
     for kw in ({"iq_after_pa": True}, {"iq_before_pa": True}, {"iq_at_modulator": True}, {"per_radio_iq_phase": True}):
         with pytest.raises(SystemExit):
             _prof("77_433", **kw)
@@ -115,7 +116,7 @@ def test_image_reads_back_and_turns_at_twice_the_leak(cfg):
 
 def test_cli_flag_reaches_the_profile(tmp_path):
     with contextlib.redirect_stdout(io.StringIO()):
-        sd.main(["--radio", RADIO, "--config", "77_915", "--runs", "1", "--bursts", "2", "--leak-lattice",
+        sd.main(["--no-match-captures", "--radio", RADIO, "--config", "77_915", "--runs", "1", "--bursts", "2", "--leak-lattice",
                  "--hw-image", "--out", str(tmp_path)])
     d = json.loads((tmp_path / RADIO / "77_915" / "profile.json").read_text())
     assert "hw_image" in d["profile"]

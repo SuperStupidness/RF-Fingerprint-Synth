@@ -9,8 +9,10 @@ Named inputs and expected outputs (QUICK = the README's quick start: 30BF7B6, 77
     ("no radio", "no config"), naming the bad value and a valid one; --config g77_433 is accepted as before
   4 --list-radios: 24 lines, a serial and its six configs each; no profile is built; the same with other options given
   5 -h: help text on --radio, --runs, --bursts, --seed and --out; the --seed text says one seed gives every radio the
-    same phases, sampling offset, IQ imbalance and SNR. Two radios (30BF7B6, 30BF779), 77_433, seed 0, one run: those
-    seven ground-truth fields equal, isi_shift_khz not
+    same carrier phase, sampling offset and SNR, and with --no-match-captures also the leak angle and IQ imbalance. Two
+    radios (30BF7B6, 30BF779), 77_433, seed 0, one run: on the plain chain (match_captures=False) the seven
+    ground-truth fields of the phases, sampling offset, IQ imbalance and SNR equal; in the default (2026-12-09) the
+    carrier phase, sampling offset and SNR equal and the leak angle not; isi_shift_khz differs in both
   6 the README's "Output layout" Python block, run as written in a folder that holds QUICK's out/: bursts of shape
     (6, BURST_LEN), and the print names 30BF7B6 77_433
     python -m pytest -q tests/test_new_user.py
@@ -96,14 +98,28 @@ def test_list_radios(extra):
     assert "CFO" not in out                      # profile_from_log's first print: no profile was built
 
 
-def test_one_seed_two_radios():
-    same = ("cp0_samp", "phi0_rad", "leak_phase_rad", "dc_phase_rad", "iq_amp_db", "iq_phase_deg", "snr_db")
+def _one_seed(**kw):
     drawn = []
     for radio in ("30BF7B6", "30BF779"):
         with contextlib.redirect_stdout(io.StringIO()):
-            prof, var = sd.profile_from_log(radio, "77_433")
+            prof, var = sd.profile_from_log(radio, "77_433", **kw)
             drawn.append(sd.synth_run(prof, var, np.random.default_rng(0), {}, 1)[2])
+    return drawn
+
+
+def test_one_seed_two_radios_plain():
+    same = ("cp0_samp", "phi0_rad", "leak_phase_rad", "dc_phase_rad", "iq_amp_db", "iq_phase_deg", "snr_db")
+    drawn = _one_seed(match_captures=False)
     assert all(drawn[0][k] == drawn[1][k] for k in same), {k: (drawn[0][k], drawn[1][k]) for k in same}
+    assert drawn[0]["isi_shift_khz"] != drawn[1]["isi_shift_khz"]
+
+
+def test_one_seed_two_radios():
+    """The default (the match set, 2026-12-09): the leak's angle is the radio's own, the rest as on the plain chain."""
+    same = ("cp0_samp", "phi0_rad", "snr_db")
+    drawn = _one_seed()
+    assert all(drawn[0][k] == drawn[1][k] for k in same), {k: (drawn[0][k], drawn[1][k]) for k in same}
+    assert drawn[0]["leak_phase_rad"] != drawn[1]["leak_phase_rad"]
     assert drawn[0]["isi_shift_khz"] != drawn[1]["isi_shift_khz"]
 
 
@@ -116,7 +132,8 @@ def test_help_basics():
     for opt in ("--radio RADIO", "--runs RUNS", "--bursts BURSTS", "--seed SEED", "--out OUT"):
         i = h.index(opt + " ", basics) + len(opt) + 1
         assert not h[i:].startswith("--"), f"{opt} has no help text"
-    assert "same phases, sampling offset, IQ imbalance and SNR" in h and "its own seed" in h
+    assert "same carrier phase, sampling offset and SNR" in h and "also the leak angle and IQ imbalance" in h
+    assert "its own seed" in h
 
 
 def _readme_block():

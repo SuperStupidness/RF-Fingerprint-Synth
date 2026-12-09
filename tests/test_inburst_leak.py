@@ -23,14 +23,14 @@ import synth_dataset as sd  # noqa: E402
 
 RADIO = "30BF796"
 CFGS = sd.LEAK_LATTICE_CONFIGS
-TABLE_MD5 = "3fac940c8b2fa32f0c14b823a66cca73"
+TABLE_MD5 = "37389775e94168b4988377bb9928cf9d"      # md5 of the LF bytes (git's); CRLF checkouts are read as LF
 NEW = ("inburst_dc_re", "inburst_dc_im", "inburst_dc_delta_re", "inburst_dc_delta_im", "inburst_dc_scatter_re",
        "inburst_dc_scatter_im", "inburst_dc_fixed_re", "inburst_dc_fixed_im")
 
 
 def _prof(cfg, ib=True, **kw):
     with contextlib.redirect_stdout(io.StringIO()):
-        return sd.profile_from_log(RADIO, cfg, leak_lattice=True, inburst_leak=ib, **kw)
+        return sd.profile_from_log(RADIO, cfg, leak_lattice=True, inburst_leak=ib, **kw, match_captures=False)
 
 
 def _target(prof, p):
@@ -41,13 +41,14 @@ def _target(prof, p):
 
 
 def test_table_md5():
-    assert hashlib.md5((G / "data" / "inburst_dc_table.json").read_bytes()).hexdigest() == TABLE_MD5
+    b = (G / "data" / "inburst_dc_table.json").read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.md5(b).hexdigest() == TABLE_MD5
 
 
 def test_needs_leak_lattice():
     with pytest.raises(SystemExit):
         with contextlib.redirect_stdout(io.StringIO()):
-            sd.profile_from_log(RADIO, "89_433", inburst_leak=True)
+            sd.profile_from_log(RADIO, "89_433", inburst_leak=True, match_captures=False)
 
 
 def test_profile_entry():
@@ -199,7 +200,7 @@ def test_term_survives_the_receiver():
 
 def test_cli_flag_reaches_the_profile(tmp_path):
     with contextlib.redirect_stdout(io.StringIO()):
-        sd.main(["--radio", RADIO, "--config", "89_433", "--runs", "1", "--bursts", "2", "--leak-lattice",
+        sd.main(["--no-match-captures", "--radio", RADIO, "--config", "89_433", "--runs", "1", "--bursts", "2", "--leak-lattice",
                  "--inburst-leak", "--out", str(tmp_path)])
     d = json.loads((tmp_path / RADIO / "89_433" / "profile.json").read_text())
     assert "inburst_leak" in d["profile"]

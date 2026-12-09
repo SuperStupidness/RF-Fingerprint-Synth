@@ -76,24 +76,24 @@ E = DATA["configs"]["77_433"]["excess_run_sd_deg"]
 
 
 def test_profile_spec():
-    prof, var = sd.profile_from_log("30BF779", "77_433", per_radio_iq_phase=True)
+    prof, var = sd.profile_from_log("30BF779", "77_433", per_radio_iq_phase=True, match_captures=False)
     assert var["iq_phase_deg"] == {"kind": "gauss_u", "mu": M, "sd": E}
     assert prof["iq_at_modulator"] is True and prof["iq_phase_deg"] == M
-    prof, var = sd.profile_from_log("30BF779", "77_433", per_radio_iq_phase=True, fingerprint_only=False)
+    prof, var = sd.profile_from_log("30BF779", "77_433", per_radio_iq_phase=True, fingerprint_only=False, match_captures=False)
     assert var["iq_phase_deg"] == {"kind": "gauss", "mu": M, "sd": E}
-    prof, var = sd.profile_from_log("30BF779", "77_433", iq_after_pa=True)
+    prof, var = sd.profile_from_log("30BF779", "77_433", iq_after_pa=True, match_captures=False)
     assert "iq_at_modulator" not in prof and var["iq_phase_deg"]["kind"] == "quantile"
-    prof, var = sd.profile_from_log("30BF779", "77_433")          # default since 2026-12-06: that place, fleet draw
+    prof, var = sd.profile_from_log("30BF779", "77_433", match_captures=False)          # default since 2026-12-06: that place, fleet draw
     assert prof["iq_at_modulator"] is True and var["iq_phase_deg"]["kind"] == "quantile"
 
 
 def test_no_entry_stops():
     with pytest.raises(SystemExit, match="iq_phase.json"):
-        sd.profile_from_log("30BF779", "89_433", per_radio_iq_phase=True)
+        sd.profile_from_log("30BF779", "89_433", per_radio_iq_phase=True, match_captures=False)
 
 
 def _run(tmp, on):
-    prof, var = sd.profile_from_log("30BF779", "77_433", per_radio_iq_phase=on)
+    prof, var = sd.profile_from_log("30BF779", "77_433", per_radio_iq_phase=on, match_captures=False)
     d = sd.generate(prof, var, 2, 2, str(tmp), seed=7, verbose=False)
     return json.loads((d / "ground_truth.json").read_text()), json.loads((d / "profile.json").read_text())
 
@@ -118,7 +118,7 @@ def test_iq_input(on, monkeypatch):
     seen = []
     iq0 = sd.add_iq_imbalance
     monkeypatch.setattr(sd, "add_iq_imbalance", lambda x, *a, **k: (seen.append(np.array(x)), iq0(x, *a, **k))[1])
-    prof, var = sd.profile_from_log("30BF779", "77_433", **({"per_radio_iq_phase": True} if on else {"iq_after_pa": True}))
+    prof, var = sd.profile_from_log("30BF779", "77_433", **({"per_radio_iq_phase": True} if on else {"iq_after_pa": True}), match_captures=False)
     tx, _, _ = sd.synth_run(prof, var, np.random.default_rng(3), {}, 2)
     t = tx.astype(complex)
     if on:
@@ -146,7 +146,7 @@ def test_rotation_closed_form(first):
 @pytest.mark.slow                    # subprocess runs, a few seconds each
 def test_cli_pairs(tmp_path):
     env = dict(os.environ, MKL_NUM_THREADS="1")
-    base = [sys.executable, str(G / "synth_dataset.py"), "--radio", "30BF779", "--runs", "1", "--dry-run"]
+    base = [sys.executable, str(G / "synth_dataset.py"), "--no-match-captures", "--radio", "30BF779", "--runs", "1", "--dry-run"]
     r = subprocess.run([*base, "--config", "77_433", "--per-radio-iq-phase", "--per-radio-nuisance"],
                        env=env, capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stderr[-2000:]

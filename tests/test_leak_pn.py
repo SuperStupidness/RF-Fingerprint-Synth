@@ -24,7 +24,7 @@ RADIO = "30BF796"
 
 def _prof(cfg, pn=True, **kw):
     with contextlib.redirect_stdout(io.StringIO()):
-        return sd.profile_from_log(RADIO, cfg, leak_pn=pn, **kw)
+        return sd.profile_from_log(RADIO, cfg, leak_pn=pn, **kw, match_captures=False)
 
 
 def _quiet(prof, var):
@@ -94,7 +94,7 @@ def test_leak_terms_carry_the_burst_phase(monkeypatch):
     for pn in (False, True):
         rec.clear()
         with contextlib.redirect_stdout(io.StringIO()):
-            prof, var = sd.profile_from_log(RADIO, "89_2400", leak_pn=pn, leak_lattice=True, inburst_leak=True)
+            prof, var = sd.profile_from_log(RADIO, "89_2400", leak_pn=pn, leak_lattice=True, inburst_leak=True, match_captures=False)
         sd.synth_run(prof, var, np.random.default_rng(3), {}, 1)
         law = np.exp(2j * np.pi * prof["lo_leak_offset_hz"] * np.arange(sd.BURST_LEN) / sd.FS)
         g = sd._inburst_gate() > 0
@@ -128,8 +128,8 @@ def test_gap_leak_runs_on_from_the_tail(monkeypatch):
 def test_with_inburst_leak():
     """With --inburst-leak the truth is as without --leak-pn (the target does not depend on it)."""
     with contextlib.redirect_stdout(io.StringIO()):
-        a = sd.profile_from_log(RADIO, "89_915", leak_lattice=True, inburst_leak=True, leak_pn=True)
-        b = sd.profile_from_log(RADIO, "89_915", leak_lattice=True, inburst_leak=True)
+        a = sd.profile_from_log(RADIO, "89_915", leak_lattice=True, inburst_leak=True, leak_pn=True, match_captures=False)
+        b = sd.profile_from_log(RADIO, "89_915", leak_lattice=True, inburst_leak=True, match_captures=False)
     pa = sd.synth_run(*a, np.random.default_rng(1), {}, 2)[2]
     pb = sd.synth_run(*b, np.random.default_rng(1), {}, 2)[2]
     for k in ("inburst_dc_re", "inburst_dc_im", "inburst_dc_scatter_re", "inburst_dc_scatter_im"):
@@ -138,7 +138,7 @@ def test_with_inburst_leak():
 
 def test_cli_flag_reaches_the_profile(tmp_path):
     with contextlib.redirect_stdout(io.StringIO()):
-        sd.main(["--radio", RADIO, "--config", "89_2400", "--runs", "1", "--bursts", "2", "--leak-pn",
+        sd.main(["--no-match-captures", "--radio", RADIO, "--config", "89_2400", "--runs", "1", "--bursts", "2", "--leak-pn",
                  "--out", str(tmp_path)])
     d = json.loads((tmp_path / RADIO / "89_2400" / "profile.json").read_text())
     assert d["profile"]["leak_pn"] is True

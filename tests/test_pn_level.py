@@ -33,7 +33,7 @@ RATIO = {"89_433": 0.55, "89_915": 0.76, "89_2400": 1.89, "77_433": 0.67, "77_91
 
 def _prof(radio, cfg, **kw):
     with contextlib.redirect_stdout(io.StringIO()):
-        return sd.profile_from_log(radio, cfg, **kw)[0]
+        return sd.profile_from_log(radio, cfg, **kw, match_captures=False)[0]
 
 
 def _cfg_values(cfg, old=False):

@@ -23,7 +23,7 @@ sys.path.insert(0, str(G))
 import synth_dataset as sd  # noqa: E402
 
 RADIO = "30BF796"           # two groups in each config (three at 89_915)
-TABLE_MD5 = "b2b6fc4939ae58a53340f310bb462127"
+TABLE_MD5 = "f3dcfef998443e8b71db4b92fc7d4bef"      # md5 of the LF bytes (git's); CRLF checkouts are read as LF
 CFGS = sd.LEAK_LATTICE_CONFIGS
 G89 = [c for c in CFGS if c.startswith("89")]
 G77 = [c for c in CFGS if c.startswith("77")]
@@ -33,7 +33,7 @@ MOVED = ("lo_leak_dbc", "leak_phase_rad", "rx_dc_frac")
 
 def _prof(cfg, radio=RADIO, **kw):
     with contextlib.redirect_stdout(io.StringIO()):
-        return sd.profile_from_log(radio, cfg, **kw)
+        return sd.profile_from_log(radio, cfg, **kw, match_captures=False)
 
 
 def _runs(prof, var, n_runs, n_bursts=1, seed=5):
@@ -51,7 +51,8 @@ def _start(p, ll):
 
 
 def test_table_file():
-    assert hashlib.md5((G / "data" / "leak_lattice_table.json").read_bytes()).hexdigest() == TABLE_MD5
+    b = (G / "data" / "leak_lattice_table.json").read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.md5(b).hexdigest() == TABLE_MD5
 
 
 def test_burst_ls_known_answer():
@@ -213,7 +214,7 @@ def test_group_weights():
 def test_cli_flags_reach_the_profile(tmp_path):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        sd.main(["--radio", RADIO, "--config", "77_433", "--runs", "1", "--bursts", "2", "--leak-lattice",
+        sd.main(["--no-match-captures", "--radio", RADIO, "--config", "77_433", "--runs", "1", "--bursts", "2", "--leak-lattice",
                  "--no-rx-dc", "--out", str(tmp_path)])
     d = json.loads((tmp_path / RADIO / "77_433" / "profile.json").read_text())
     assert d["profile"]["no_rx_dc"] is True and "leak_lattice" in d["profile"]

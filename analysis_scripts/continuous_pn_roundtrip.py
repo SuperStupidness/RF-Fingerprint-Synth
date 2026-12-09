@@ -142,10 +142,11 @@ def main(argv=None):
                 os.environ['SG_SESSION'] = sess.split('_')[-1]
                 try:
                     # pinned to the IQ / leak order, the 89_433 phase-noise level rule and the spur-free Python
-                    # default the curves were checked with (before 2026-12-06)
+                    # default the curves were checked with (before 2026-12-06), without the match set (the default from
+                    # 2026-12-09, third update)
                     prof, var = sd.profile_from_log(radio, c, continuous_pn=cont, fingerprint_only=False,
                                                     iq_after_pa=True, leak_after_pa=True, old_pn_level=True,
-                                                    rx_spur=False)
+                                                    rx_spur=False, match_captures=False)
                 except SystemExit:               # generator guard, or no curve
                     continue
                 for seed in range(a.seeds):

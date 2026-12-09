@@ -28,7 +28,7 @@ sys.path.insert(0, str(G))
 import rx_spur  # noqa: E402
 import synth_dataset as sd  # noqa: E402
 
-# profile_from_log("30BF779", cfg) at 5ff2e6a (rx_spur False then), MKL_NUM_THREADS=1, numpy 2.1.3, scipy 1.15.3
+# profile_from_log("30BF779", cfg, match_captures=False) at 5ff2e6a (rx_spur False then), MKL_NUM_THREADS=1, numpy 2.1.3, scipy 1.15.3
 PINS = {"77_433": "37cc2851589a86c0d961b49cfada06d5", "89_433": "447b0c5a601ef54e362cb5752c1600dd",
         "89_2400": "9fd3c5dbc8cb1a2f86c3adff4b8d58c1", "77_915": "316ce76d9a243c71f67cd0b8b6bf9f1d"}
 PIN_VERSIONS = ("2.1.3", "1.15.3")
@@ -37,7 +37,7 @@ CONFIGS = ("77_433", "77_915", "77_2400", "89_433", "89_915", "89_2400")
 
 def _profile(cfg, **kw):
     with contextlib.redirect_stdout(io.StringIO()):
-        return sd.profile_from_log("30BF779", cfg, **kw)
+        return sd.profile_from_log("30BF779", cfg, **kw, match_captures=False)
 
 
 def _pin_md5(prof, var):

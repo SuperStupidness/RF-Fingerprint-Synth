@@ -101,6 +101,8 @@ Each run's leak in the null tail sits on one of two or three points about one co
 
 ## In the generator
 
+A plain run takes every option below, with `--no-rx-dc` (the match set, the default since 2026-12-09); the ones that need `--leak-lattice` only where it runs (not 77_2400). `--no-match-captures` leaves them out, and each can then be given alone.
+
 - `--hw-frame` (2026-12-09) turns the leak at −f_d and the gain-89 swing at −4 f_d, and draws one capture delay per run, in seconds, which sets where both start. With `--leak-lattice` the leak's states turn with the same clock.
 - Without `--hw-swing` the swing still comes from the fitted I/Q-path block (block 7a in [`signal_chain.md`](signal_chain.md)), whose terms are the ones above; only its clock is new.
 - `--inburst-leak` (with `--leak-lattice`) gives the leak under the burst its own per-radio value, which moves only 0.2–0.3 of the tail's step.

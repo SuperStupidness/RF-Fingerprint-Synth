@@ -27,7 +27,7 @@ G89 = ("89_433", "89_915", "89_2400")
 
 def _prof(cfg, radio=RADIO, **kw):
     with contextlib.redirect_stdout(io.StringIO()):
-        return sd.profile_from_log(radio, cfg, **kw)
+        return sd.profile_from_log(radio, cfg, **kw, match_captures=False)
 
 
 def _exact_shift(fc_hz, rounding, tick=None):
@@ -170,7 +170,7 @@ def test_leak_turns_at_minus_f_d(hw):
 
 def test_cli_flag_reaches_the_profile(tmp_path):
     with contextlib.redirect_stdout(io.StringIO()):
-        sd.main(["--radio", RADIO, "--config", "89_433", "--runs", "1", "--bursts", "2", "--hw-frame",
+        sd.main(["--no-match-captures", "--radio", RADIO, "--config", "89_433", "--runs", "1", "--bursts", "2", "--hw-frame",
                  "--out", str(tmp_path)])
     d = json.loads((tmp_path / RADIO / "89_433" / "profile.json").read_text())
     assert "hw_frame" in d["profile"]

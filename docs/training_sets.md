@@ -10,14 +10,18 @@ On this page:
 
 ## Closest match to the real captures
 
-The opt-in flags close the gaps in spectral regrowth and tail tone between generated and real radios, measured with the same burst features on both. At 89_433 they raise the amplitude and phase scatter slightly above the real level (+0.06 %, +0.05°). `--match-captures` turns on the flags of the config being generated. Per config:
+A plain run takes the flags of the config being generated (the match set, the default since 2026-12-09; `--match-captures` before; `--no-match-captures` leaves them out). From 2026-12-09 they include the transmitter-frame flags ([`transmitter_frame.md`](transmitter_frame.md)): `--no-rx-dc --hw-frame --leak-pn` everywhere, and `--leak-lattice --inburst-leak --hw-image --hw-swing` where the lattice runs, which then sets the leak's level and angle in place of `--leak-tail-cal --leak-phase`. Per config:
 
 | Config | Flags |
 | :--- | :--- |
-| 89_433 | `--pa-quintic --leak-tail-cal --leak-phase` |
-| 89_2400 | `--per-radio-pn --pn-far --leak-tail-cal --leak-phase` |
-| 77_433 | `--pa-gain77 --leak-tail-cal --leak-phase` |
-| 77_2400 | `--pa-gain77 --per-radio-pn --pn-far --leak-tail-cal --leak-phase` |
+| 89_433 | `--pa-quintic`, the seven transmitter-frame flags |
+| 89_915 | the seven transmitter-frame flags |
+| 89_2400 | `--per-radio-pn --pn-far`, the seven transmitter-frame flags |
+| 77_433 | `--pa-gain77`, the seven transmitter-frame flags |
+| 77_915 | the seven transmitter-frame flags |
+| 77_2400 | `--pa-gain77 --per-radio-pn --pn-far --leak-tail-cal --leak-phase --no-rx-dc --hw-frame --leak-pn` |
+
+The list of 2026-11-17 (`--old-match-captures`) had no flags at 915 MHz and `--leak-tail-cal --leak-phase` in place of the transmitter-frame flags at 433 and 2400 MHz. The measured gaps below were made with it. Those flags close the gaps in spectral regrowth and tail tone between generated and real radios, measured with the same burst features on both. At 89_433 they raise the amplitude and phase scatter slightly above the real level (+0.06 %, +0.05°).
 
 ### Measured gaps
 

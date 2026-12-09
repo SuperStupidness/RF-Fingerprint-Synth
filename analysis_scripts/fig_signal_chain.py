@@ -23,30 +23,29 @@ ROLE = {
     "none": ("#FFFFFF", "#222222", None),
 }
 
-# (column, number, title, model, role, optional, [(flag, what it does)])
+# (column, number, title, model, role, optional, [(flag, what it does)]). The default since 2026-12-09 is the match set
+# (docs/options.md, "Closer match to real captures"); "where the lattice runs" is every config but 77_2400
 BLOCKS = [
     (0, "1", "Burst", "preamble + QPSK data + null tail, SRRC", "none", False, []),
-    (0, "2", "IQ imbalance", "skew at the modulator, inverse-calibrated", "run", False,
-     [("--iq-at-modulator", "values as given, not calibrated"),
-      ("--iq-before-pa", "on the PA input, values as given"),
-      ("--per-radio-iq-phase", "phase: this radio's own (77_433)")]),
+    (0, "2", "IQ image", "at the modulator, turns at -2 f_d", "radio", False,
+     [("--iq-at-modulator", "values as given (plain chain)"),
+      ("--iq-before-pa", "on the PA input (plain chain)"),
+      ("--per-radio-iq-phase", "own phase, 77_433 (plain chain)")]),
     (0, "3", "Burst transient", "x g(t),  g = 1 + L (s1 t + s2 t^2 + s3 t^3)", "run", False,
      [("--per-radio-transient", "level: this radio's own")]),
     (0, "4", "Phase noise", "x exp(j phi(t)), one process per run", "fleet", False,
-     [("--per-radio-pn", "every radio's own (default: 5 at 2400)"),
-      ("--pn-far", "adds 0.5-1.5 MHz (2400 MHz)"),
+     [("--per-radio-pn", "every radio's own (default at 2400)"),
+      ("--pn-far", "0.5-1.5 MHz (default at 2400)"),
       ("--pn-sample-rate", "drawn at the sample rate, to 2.5 MHz")]),
-    (0, "5", "TX LO leakage", "+ tone next to the carrier, into the PA", "radio", False,
-     [("--leak-tail-cal", "level as read in the null tail"),
-      ("--leak-phase", "angle: this radio's own")]),
-    (0, "6", "PA", "u + b u|u|^2", "radio", False,
-     [("--pa-quintic", "adds b5 u|u|^4 (89_433, 89_915)"),
-      ("--pa-gain77", "small cubic at gain 77")]),
-    (0, "7", "Gain-89 modulation", "I/Q-path product (89_433) or gain step", "fleet", False,
+    (0, "5", "TX LO leak", "LO part + DC-correction state, turns at -f_d", "radio", False,
+     [("--leak-tail-cal", "77_2400: level as read in the null tail"),
+      ("--leak-phase", "77_2400: angle, this radio's own")]),
+    (0, "6", "PA", "u + b u|u|^2 (+ b5 u|u|^4 at 89_433)", "radio", False,
+     [("--pa-quintic", "b5 at 89_915 too")]),
+    (0, "7", "Gain-89 swing", "conj(s)^3 + breathing, turns at -4 f_d", "fleet", False,
      [("--no-gain89-mod", "block off"),
-      ("--pa-mod-full", "earlier: gain step + in-band, broadband"),
-      ("--pa-mod-shaped", "earlier: broadband with real spectrum"),
-      ("--static-swing", "fixed distortion's swing (89_433)")]),
+      ("--static-swing", "earlier symbol-level stand-in (89_433)"),
+      ("--pa-mod-full", "earlier: gain step + in-band, broadband")]),
     (0, "8", "ISI", "taps at -1, +1 symbol, slid in frequency", "run", False, []),
     (0, "9", "Band ripple", "301-tap FIR per config", "fleet", False, []),
     (1, "", "Channel", "off by default; 3GPP TDL tap bank", "none", True,
@@ -54,7 +53,8 @@ BLOCKS = [
       ("--channel-per-burst", "new draw every burst"),
       ("--channel-fade", "SNR follows the channel gain")]),
     (1, "10", "Carrier offset", "x exp(j 2 pi eps fc t)", "radio", False, []),
-    (1, "11", "Receiver DC", "+ D exp(j theta)", "run", False, []),
+    (1, "11", "Receiver DC", "off, as on real captures; + D exp(j theta)", "run", True,
+     [("--no-match-captures", "on, drawn per run")]),
     (1, "12", "Sampling clock", "delay per burst, tied to the carrier offset", "radio", False, []),
     (1, "13", "Noise", "white Gaussian, level from snr_db", "run", False,
      [("--snr-drop-db X", "how far down the SNR reaches")]),
@@ -65,10 +65,14 @@ BLOCKS = [
     (1, "16", "Post-filter floor", "45 dB below the noise, while transmitting", "rx", False, []),
     (1, "", "Synthetic capture", "SigMF, real capture layout", "none", False, []),
 ]
-NOTE = ("--per-radio-nuisance: blocks 2, 3, 4, 8, 11 and 13 and the carrier-offset spread use this radio's own measured "
-        "values in place of the fleet's.\n"
-        "--match-captures: the options above that bring the twins closest to real captures for the config "
-        "(docs/training_sets.md, \"Closest match to the real captures\"); none at 915 MHz.")
+NOTE = ("One clock: UHD's tuning remainder f_d (+0.54, +0.60, +1.19 Hz) turns the leak (1x), the image (2x) and the "
+        "swing (4x) against the data; each run draws one capture delay, which sets where they start.\n"
+        "Default since 2026-12-09: the match set. At 77_2400, where the lattice does not run, block 2 is the fleet's "
+        "IQ imbalance and block 5 the leak's level and angle.\n"
+        "The plain chain (--no-match-captures): block 2 the fleet's IQ imbalance, block 5 the leak's level and angle, "
+        "block 7 the I/Q-path product (89_433) or the gain step, block 11 on.\n"
+        "--per-radio-nuisance: blocks 2, 3, 4, 8, 11 and 13 and the carrier-offset spread use this radio's own "
+        "measured values.")
 
 BW, BH, GAP = 3.7, 0.66, 0.30                      # box width, height, vertical gap
 X0 = (0.2, 9.5)                                    # left edge of each column

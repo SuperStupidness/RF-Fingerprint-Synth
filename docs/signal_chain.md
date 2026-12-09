@@ -1,6 +1,6 @@
 # Signal chain
 
-<p align="center"><img src="../figures/signal_chain_flags.png" width="900" alt="Signal chain in block order: transmit path (burst, IQ imbalance, burst transient, phase noise, TX leakage, PA, gain-89 modulation, ISI, band ripple), then the optional channel and the receive path (carrier offset, receiver DC, sampling clock, noise, receiver spur, receive filter, post-filter floor), each block coloured by where its parameters come from, with the options that act on it"></p>
+<p align="center"><img src="../figures/signal_chain_flags.png" width="900" alt="Signal chain in block order, as the default (the match set) runs it: transmit path (burst, IQ image, burst transient, phase noise, TX LO leak, PA, gain-89 swing, ISI, band ripple), then the optional channel and the receive path (carrier offset, receiver DC off by default, sampling clock, noise, receiver spur, receive filter, post-filter floor), each block coloured by where its parameters come from, with the options that act on it"></p>
 
 Blocks are numbered as below and coloured by where their parameters come from by default: per radio, drawn from the fleet each run, fixed for the fleet, or the receiver's. Dashed blocks are off unless their option is given. The options beside a block are the ones that act on it. `analysis_scripts/fig_signal_chain.py` draws it.
 
@@ -16,7 +16,7 @@ Results of networks trained on the generator's output are in [`training_sets.md`
 
 ## Block models
 
-In the order the generator applies them. The signal is rescaled to unit power over the data portion before the PA and again after the band ripple. Before 2026-12-06 the IQ block came after the band ripple and the leak after the PA; `--iq-after-pa --leak-after-pa` give that order ([CHANGELOG](../CHANGELOG.md#reproducing-earlier-versions)). "Per radio", "fleet" and "per run" refer to the default (fingerprint-only) settings.
+In the order the generator applies them. Since 2026-12-09 the default is the match set: the options that `--match-captures` lists for the config ([`options.md`](options.md#closer-match-to-real-captures)) are on in a plain run, so at every config but 77_2400 the IQ image (block 2, `--hw-image`), the LO leak (block 5, `--leak-lattice --inburst-leak --leak-pn`) and the gain-89 swing (block 7c, `--hw-swing`) turn with one clock (`--hw-frame`), and there is no receiver DC (block 11, `--no-rx-dc`). The blocks below are described with their options; `--no-match-captures` gives the chain without them, the default before. The signal is rescaled to unit power over the data portion before the PA and again after the band ripple. Before 2026-12-06 the IQ block came after the band ripple and the leak after the PA; `--iq-after-pa --leak-after-pa` give that order ([CHANGELOG](../CHANGELOG.md#reproducing-earlier-versions)). "Per radio", "fleet" and "per run" refer to the default (fingerprint-only) settings.
 
 ### 1. Burst
 

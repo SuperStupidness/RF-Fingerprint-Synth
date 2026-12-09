@@ -13,7 +13,8 @@
   "--runs",
   "1",
   "--seed",
-  "7"
+  "7",
+  "--no-match-captures"
  ],
  "cases": {
   "default_3_bursts": {
@@ -206,7 +207,7 @@
     "--pn-sample-rate"
    ],
    "reads": {
-    "data/pn_curves_fs.json": "6c3c880693537645e7e2b27afd2e1ee5"
+    "data/pn_curves_fs.json": "c11d1655ba672a485754bbaa5a2e3f3f"
    },
    "opt_outs": [
     [
@@ -356,7 +357,7 @@
    ],
    "note": "opt-in from 2026-11-27; the flag off is the default cases above, unchanged",
    "reads": {
-    "data/static_swing.json": "a6191d65954e5822563ca809a59d772f"
+    "data/static_swing.json": "7a98f3500fcb479e7b83bfbee6549b43"
    },
    "opt_outs": [
     [
@@ -563,7 +564,7 @@
    ],
    "note": "opt-in from 2026-11-30; the flag off is default_77_433_3_bursts, unchanged",
    "reads": {
-    "data/iq_phase.json": "25e892cacad1075d5dd206e7c7411f5c"
+    "data/iq_phase.json": "33256c95245ae4d14cd4bfb28cc782e8"
    },
    "opt_outs": [
     [

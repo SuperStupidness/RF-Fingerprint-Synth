@@ -28,7 +28,7 @@ sys.path.insert(0, str(G))
 import synth_dataset as sd  # noqa: E402
 
 RADIO = "30BF796"
-TABLE_MD5 = "dac4226f8a56402679edf37138581d2e"
+TABLE_MD5 = "31bc4dea2617429b7a59a4201130ab79"      # md5 of the LF bytes (git's); CRLF checkouts are read as LF
 NEW = ("hw_swing_re", "hw_swing_im", "hw_swing_kap0_re", "hw_swing_kap0_im")
 NEW_BREATH = ("hw_breath3_re", "hw_breath3_im", "hw_breath5_re", "hw_breath5_im", "hw_breath_beta3_re",
               "hw_breath_beta3_im", "hw_breath_beta5_re", "hw_breath_beta5_im")
@@ -38,20 +38,21 @@ NEW_ROUTE = ("hw_route_step_re", "hw_route_step_im", "hw_route_tap_m1_re", "hw_r
 
 def _prof(cfg, hs=True, **kw):
     with contextlib.redirect_stdout(io.StringIO()):
-        return sd.profile_from_log(RADIO, cfg, leak_lattice=True, hw_frame=True, hw_swing=hs, **kw)
+        return sd.profile_from_log(RADIO, cfg, leak_lattice=True, hw_frame=True, hw_swing=hs, **kw, match_captures=False)
 
 
 def test_table_md5():
-    assert hashlib.md5((G / "data" / "swing_kap_table.json").read_bytes()).hexdigest() == TABLE_MD5
+    b = (G / "data" / "swing_kap_table.json").read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.md5(b).hexdigest() == TABLE_MD5
 
 
 def test_stops():
     with pytest.raises(SystemExit):
         with contextlib.redirect_stdout(io.StringIO()):
-            sd.profile_from_log(RADIO, "89_433", leak_lattice=True, hw_swing=True)
+            sd.profile_from_log(RADIO, "89_433", leak_lattice=True, hw_swing=True, match_captures=False)
     with pytest.raises(SystemExit):
         with contextlib.redirect_stdout(io.StringIO()):
-            sd.profile_from_log(RADIO, "89_433", hw_frame=True, hw_swing=True)
+            sd.profile_from_log(RADIO, "89_433", hw_frame=True, hw_swing=True, match_captures=False)
     for kw in ({"pa_mod_full": True}, {"pa_mod_shaped": True}, {"static_swing": True}):
         with pytest.raises(SystemExit):
             _prof("89_433", **kw)
@@ -221,7 +222,7 @@ def test_route_gain_line_with_phase_noise():
 
 def test_cli_flag_reaches_the_profile(tmp_path):
     with contextlib.redirect_stdout(io.StringIO()):
-        sd.main(["--radio", RADIO, "--config", "89_915", "--runs", "1", "--bursts", "2", "--leak-lattice",
+        sd.main(["--no-match-captures", "--radio", RADIO, "--config", "89_915", "--runs", "1", "--bursts", "2", "--leak-lattice",
                  "--hw-frame", "--hw-swing", "--out", str(tmp_path)])
     d = json.loads((tmp_path / RADIO / "89_915" / "profile.json").read_text())
     assert "hw_swing" in d["profile"]
