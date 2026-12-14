@@ -13,18 +13,18 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import scipy
 
 G = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(G / "tests"))
+import pin_setup  # noqa: E402
+
 STORED = json.loads((Path(__file__).with_name("regression_hashes.json")).read_text())
 CASES = STORED["cases"]
 
 
 @pytest.fixture(autouse=True)
-def _same_versions():
-    if (np.__version__, scipy.__version__) != (STORED["numpy"], STORED["scipy"]):
-        pytest.skip(f"hashes recorded with numpy {STORED['numpy']} / scipy {STORED['scipy']}; "
-                    f"this is numpy {np.__version__} / scipy {scipy.__version__}")
+def _same_setup():
+    pin_setup.skip_unless_recorded(STORED)
 
 
 def _json_md5(path, drop=(), records=()):

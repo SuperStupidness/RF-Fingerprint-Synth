@@ -2,6 +2,10 @@
  "what": "md5 of the tx and rx sigmf-data, and of the JSON content (sorted keys, compact) of profile.json and ground_truth.json, of tiny fixed-seed runs of synth_dataset.py (test_regression.py). The sigmf-meta files carry the run's timestamp and are not compared. opt_outs = [date, flag, the profile key it writes]; records = [date, a profile key that update added without a flag], removed where present when an earlier state is restored; before_<date> is restored by every opt-out dated on or after that date, and is the output from before that date with the data files now in data/; 'reads' names a data file a case depends on, by md5. Change a value only together with a CHANGELOG line that says why. changes = per date, the parts that differ between before_<date> and the next later state.",
  "numpy": "2.1.3",
  "scipy": "1.15.3",
+ "numpy_blas": "mkl-sdl 2023.1",
+ "scipy_blas": "mkl-sdl 2023.1",
+ "numpy_simd": "SSE SSE2 SSE3 SSSE3 SSE41 POPCNT SSE42 AVX F16C FMA3 AVX2",
+ "blas_env": {},
  "env": {
   "MKL_NUM_THREADS": "1"
  },

@@ -1,6 +1,6 @@
 # Changelog
 
-Newest first. Where the default output changes, the listed flag reproduces the previous output bit for bit. Bit-for-bit comparisons need the same BLAS thread setting: `MKL_NUM_THREADS` / `OMP_NUM_THREADS` changes the last digit of `transient_level_deg` in the ground truth. The waveforms are unaffected.
+Newest first. Where the default output changes, the listed flag reproduces the previous output bit for bit. Bit-for-bit comparisons need the same BLAS thread setting: `MKL_NUM_THREADS` / `OMP_NUM_THREADS` changes the last digit of `transient_level_deg` in the ground truth. The waveforms are unaffected. They also need the same vector level: with the same numpy and scipy, another BLAS, another CPU vector level (AVX2 against AVX-512) or `NPY_DISABLE_CPU_FEATURES` / `MKL_ENABLE_INSTRUCTIONS` change the last bits of the phase-noise level and the transient level, and through them the files. Two CPUs can also differ at the same numpy vector level.
 
 ## Reproducing earlier versions
 
@@ -39,6 +39,42 @@ The options add up: output from before an earlier date also needs every option d
 Renamed on 2026-11-15, old spelling still accepted: `--no-pa-mod` → `--no-gain89-mod`, `--pa-77` → `--pa-gain77`, `--leak-cal` → `--leak-tail-cal`. From 2026-11-17 `--iq-path-cubic` is accepted but does nothing at 89_433, where it is the default; elsewhere it prints that the block is not measured. From 2026-12-06 `--leak-before-pa` changes nothing on its own: the leak enters the PA by default. It still stops with `--leak-after-pa`, and where the PA is not the cubic.
 
 `--no-rx-spur` gives the command line's output from before 2026-11-18, with no receiver spur unless `--rx-spur`; since the ninth update of 2026-12-06 `--help-advanced` and `docs/options.md` list it. From Python, `profile_from_log(..., rx_spur=False)` gives the output from before the eighth update of 2026-12-06 at 433 and 2400 MHz, where the receiver spur is now on by default. `generate(..., radio_folder=False)` gives the folder layout from before the ninth update, `<out>/<config>/`; it is also what `write_data=False` needs to replay a set written before then.
+
+## 2026-12-14
+
+The generator's output is unchanged. The default output of `examples/multi_session_bursts.py` changes; `--no-measured-image` restores it byte for byte.
+
+- `examples/multi_session_bursts.py`, default changed: the IQ image has the size measured on the radios. `--no-measured-image` (Python `build(..., measured_image=False)`) gives the earlier output.
+  - Before, the image was drawn from ±0.15 dB and ±1° for every radio and session, -43 to -45 dB by config, 14 to 19 dB above the measured radios' at the median. The 24 radios read about -65 dB at 89_433 (`data/iq_image_table.json`).
+  - Now each radio has one image per config, drawn from the mean and covariance of the 24 radios over the four configs, the same in every session. Each run has its own angle, uniform, and the radios' median run spread.
+  - Against the 24 radios' July captures the median level differs by +0.8, -0.6, -0.7 and -0.3 dB at 89_433, 89_915, 77_433 and 77_915.
+  - The value is set at the modulator so that the table's fit reads it after the PA. `truth` holds `image_radio` and `image_run`; `iq_amp_db` and `iq_phase_deg` are then derived values.
+  - The measured image turns within a capture at twice the leak's rate. Here it stands still within a run.
+- `tests/test_measured_image.py` (new): the population against the table, the run draws in closed form, the IQ pair's inverse, the read through the PA at 16 angles in closed form, the image read back from the whole chain at the four configs, the draws left unchanged, pinned tiny sets and the command line. `test_stream_keys` covers the two new streams.
+- `tests/multi_session_hashes.json`: new entries `default` (the new default at the four configs) and `measured_image`. The earlier entries are unchanged; `configs` and `capture_runs` are now compared with sets built with the opt-out.
+- `tests/test_fast_run.py`: the noise test's limit counts the post-filter floor in the data window, which narrows it by 7 % at 2.0-2.2 MHz and 15 % at 2.2-2.5 MHz.
+
+## 2026-12-12
+
+The generator's output is unchanged, and so is the example's without the new option.
+
+- `examples/multi_session_bursts.py --capture-runs` (Python `build(..., capture_runs=True)`): runs as the measured sets hold them.
+  - Each run is a whole capture of 762 bursts from its first and keeps its bursts spread over it, as the measured sets do (`np.linspace(0, 761, bursts)` rounded down). Without the option a run's bursts are consecutive, so the leak turned about 3 deg over a 12-burst run, where a measured run turns about 195 deg.
+  - The cut judges each start against its run's line of detected starts (`clock_line`): over a capture the sampling clock moves the starts by up to about 15 samples.
+  - At 433 MHz each radio's leak start angle is drawn from the measured radios (`data/leak_phase.json`) with their median run spread; without the option it is uniform on the circle. The table has no 915 MHz entry.
+  - The cut starts at the capture's slot 1, also when that slot is not detected. The provenance in `set.json` records the md5 of `fast_run.py`.
+  - The capture is built by `fast_run.py` and cut with `starts_fast` (below). A run takes about 1 s on one core, about 0.6 s without the option.
+- `fast_run.py` (new): `synth_run_fast`, the generator's chain for this example's configs built from a few run waveforms instead of burst by burst. The PA is memoryless and turns with its input's phase, so every burst of a run is the run's PA output times its phase-noise phasor; the gain-89 terms and the leak's PA cross terms are run waveforms with per-burst coefficients. A 764-burst run takes 0.38 to 0.50 s on one core, against 1.7 to 3.0 s for `synth_run`. The draws (`p`) and `tx` are `synth_run`'s; each burst's own phase noise acts before the filters, as in `synth_run`. `rx` differs by at most -78 dB of the burst without noise, on the four configs: the clock delay comes from a table of 17 delays (the largest part), the receiver spur acts after the receive filter, and the phase noise of the small terms (the tap swing, the data step, the leak's PA cross terms) acts after the filters. The noise is one stationary process with the receive filter's power response (its band powers equal `synth_run`'s), from its own stream (`"fast_noise": 10`, new in `synth_dataset._RNG_TAGS`). `check()` stops on any block outside this chain. The generator's output is unchanged.
+- `examples/multi_session_bursts.py`: with `--capture-runs`, the burst detection on the whole capture uses `starts_fast`, the private extractor's rule with the correlation in complex64 by overlap-add and the carrier offset taken off the template; it finds the same starts on every capture tested.
+- `tests/test_multi_session_bursts.py`: the kept bursts for every count, the clock line on closed-form starts, the angle law on 300 radios, the cut with a keep list, the leak's turn in closed form, `starts_fast` against the private extractor at the four configs, pinned tiny sets with the option (`capture_runs` in `tests/multi_session_hashes.json`) and the command line. The pins without the option are unchanged.
+- `tests/test_fast_run.py`: `fast_run` against `synth_run` at the four configs: the draws and `tx` equal; without noise, phase noise and spur each burst within the delay table's bound (the delay family's interpolation error weighted by the burst's spectrum, plus 1 dB for that estimate's window); with phase noise and spur within that bound plus the spur's Minkowski bound; at 89_433, 10 dB more phase noise moves the median difference by at most 1 dB; the noise's band powers in the data and the null tails within 4 SE of `synth_run`'s (SE in closed form from the receive taps and the window), and the floor gated.
+
+## 2026-12-11
+
+The output is unchanged.
+
+- The md5 tests (`tests/test_regression.py`, `test_multi_session_bursts.py::test_pins`, `test_rx_spur_default.py::test_rx_spur_false_restores`, `test_order_flags.py::test_leak_place_b0_is_default`) run only on the setup their md5 were stored for, and skip with the reason on any other. Before, they compared the numpy and scipy versions only, and on the same versions with numpy's AVX2 paths switched off or MKL held to SSE4.2, 52 of the 67 stored runs failed with nothing wrong. The setup is now the numpy and scipy versions, the BLAS each was built with, the SIMD paths numpy takes on the CPU and the BLAS kernel variables set in the environment (`tests/pin_setup.py`; the new fields in `tests/regression_hashes.json` and `tests/multi_session_hashes.json`). The stored md5 are unchanged. The kernel level the BLAS picks from the CPU by itself is not compared.
+- `tests/test_pin_setup.py`: the three records name one setup; a record that differs in one part gives a reason naming that part; the SIMD paths and the BLAS variables are read at run time.
 
 ## 2026-12-09 (fifth update)
 

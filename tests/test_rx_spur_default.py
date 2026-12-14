@@ -21,17 +21,19 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import scipy
 
 G = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(G))
+sys.path.insert(0, str(G / "tests"))
+import pin_setup  # noqa: E402
 import rx_spur  # noqa: E402
 import synth_dataset as sd  # noqa: E402
 
-# profile_from_log("30BF779", cfg, match_captures=False) at 5ff2e6a (rx_spur False then), MKL_NUM_THREADS=1, numpy 2.1.3, scipy 1.15.3
+# profile_from_log("30BF779", cfg, match_captures=False) at 5ff2e6a (rx_spur False then), MKL_NUM_THREADS=1
 PINS = {"77_433": "37cc2851589a86c0d961b49cfada06d5", "89_433": "447b0c5a601ef54e362cb5752c1600dd",
         "89_2400": "9fd3c5dbc8cb1a2f86c3adff4b8d58c1", "77_915": "316ce76d9a243c71f67cd0b8b6bf9f1d"}
-PIN_VERSIONS = ("2.1.3", "1.15.3")
+PIN_SETUP = {"numpy": "2.1.3", "scipy": "1.15.3", "numpy_blas": "mkl-sdl 2023.1", "scipy_blas": "mkl-sdl 2023.1",
+             "numpy_simd": "SSE SSE2 SSE3 SSSE3 SSE41 POPCNT SSE42 AVX F16C FMA3 AVX2", "blas_env": {}}
 CONFIGS = ("77_433", "77_915", "77_2400", "89_433", "89_915", "89_2400")
 
 
@@ -52,8 +54,7 @@ def _pin_md5(prof, var):
 @pytest.mark.slow                    # bit identity, as the hash cases: the full suite
 @pytest.mark.parametrize("cfg", sorted(PINS))
 def test_rx_spur_false_restores(cfg):
-    if (np.__version__, scipy.__version__) != PIN_VERSIONS:
-        pytest.skip(f"pins recorded with numpy {PIN_VERSIONS[0]} / scipy {PIN_VERSIONS[1]}")
+    pin_setup.skip_unless_recorded(PIN_SETUP)
     assert _pin_md5(*_profile(cfg, rx_spur=False)) == PINS[cfg]
     if cfg == "77_915":
         assert _pin_md5(*_profile(cfg)) == PINS[cfg]

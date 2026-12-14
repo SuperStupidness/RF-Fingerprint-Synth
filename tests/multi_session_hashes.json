@@ -93,6 +93,200 @@
    "set": "e13347253f96b4d9d311acd31c2e13d3"
   }
  },
+ "capture_runs": {
+  "89_433": {
+   "files": {
+    "R00_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R00_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R00_truth.json": "dc2309c8079bc6d44e7f9dbcdd75d7d6",
+    "R00_tx.npy": "ad7d6a6fa88e8e86254f59713c7518c4",
+    "R00_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R00_x.npy": "0ea2e2433c554f0088ce210ab523ef8d",
+    "R01_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R01_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R01_truth.json": "c87c789d873795b9030a218491e12740",
+    "R01_tx.npy": "649430c97dab69d34cf8e1c8ea7034c3",
+    "R01_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R01_x.npy": "4049ec5ef74e158a2da2ad9fecae0b24",
+    "R02_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R02_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R02_truth.json": "3cb1faae330cbe94f4b67c654552ed69",
+    "R02_tx.npy": "0e27a7fff941aa83db06aba8d3a41454",
+    "R02_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R02_x.npy": "b1da060ff04b9f3443449449b53b9b72"
+   },
+   "set": "cd2f21bcf6e9545f40c40c4893451d9b"
+  },
+  "77_915": {
+   "files": {
+    "R00_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R00_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R00_truth.json": "0f0daa0e1650b344dd2d32a24563a5d3",
+    "R00_tx.npy": "fe0e716b4edaf05e71ea5bcc976093df",
+    "R00_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R00_x.npy": "37ad0b919a55c765b2068441ed573a5c",
+    "R01_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R01_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R01_truth.json": "6a3361409b8374ff9b89e6e0a682fc59",
+    "R01_tx.npy": "167dcd624c1c0a6b53a4c63fbf86812a",
+    "R01_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R01_x.npy": "9edd40e6296ba28526805fc48f3f186b",
+    "R02_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R02_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R02_truth.json": "6a476be01d137cb1e4c324349497cc6f",
+    "R02_tx.npy": "891b1e870461b2b233d31d55a1c7491c",
+    "R02_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R02_x.npy": "8d36659f9ad4f4d59e2733e746598adf"
+   },
+   "set": "4ceb000abb8f09f143fc0b9a327c3a01"
+  }
+ },
  "numpy": "2.1.3",
- "scipy": "1.15.3"
+ "scipy": "1.15.3",
+ "numpy_blas": "mkl-sdl 2023.1",
+ "scipy_blas": "mkl-sdl 2023.1",
+ "numpy_simd": "SSE SSE2 SSE3 SSSE3 SSE41 POPCNT SSE42 AVX F16C FMA3 AVX2",
+ "blas_env": {},
+ "measured_image": {
+  "89_433": {
+   "files": {
+    "R00_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R00_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R00_truth.json": "534e711af9677e02b668e2b4fd8154cf",
+    "R00_tx.npy": "ad7d6a6fa88e8e86254f59713c7518c4",
+    "R00_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R00_x.npy": "35d9078e072b82a10d559b3c3f75c5df",
+    "R01_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R01_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R01_truth.json": "03871446eae8a590e44391e82945e1e8",
+    "R01_tx.npy": "649430c97dab69d34cf8e1c8ea7034c3",
+    "R01_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R01_x.npy": "396f57c872bc6a9da1d97aaf3be77deb",
+    "R02_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R02_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R02_truth.json": "27f90ddff3b66db4057541bbb3680a83",
+    "R02_tx.npy": "0e27a7fff941aa83db06aba8d3a41454",
+    "R02_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R02_x.npy": "769f5043002dfc9d130be54b07a7918e"
+   },
+   "set": "8ff3247d8323dbc0647b4aaf21b50477"
+  },
+  "77_915": {
+   "files": {
+    "R00_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R00_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R00_truth.json": "155d90082f727b7a1416121df4916416",
+    "R00_tx.npy": "48a875e0e8f5500ea20929ebf9cb2a44",
+    "R00_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R00_x.npy": "cc7fd736cebb910c106c9ecc16dd996b",
+    "R01_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R01_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R01_truth.json": "4824b04c427ba887bcd6ed9c64b40840",
+    "R01_tx.npy": "64e013c846fe1d66c49605a9d5a3a757",
+    "R01_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R01_x.npy": "f72a280283eb20d04f379426b0783212",
+    "R02_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R02_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R02_truth.json": "8062d9116b79ca360275e85688302d8e",
+    "R02_tx.npy": "c671b635e347b388e79b456241bf7c3e",
+    "R02_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R02_x.npy": "f03d620d5cdbc0ce5b8a7477649183ac"
+   },
+   "set": "9eee330fc7b5f63f21098fffeb9e7ce9"
+  }
+ },
+ "default": {
+  "89_433": {
+   "files": {
+    "R00_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R00_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R00_truth.json": "c7e2d0fe105eb621f78f97fffcbb7fe8",
+    "R00_tx.npy": "49f6fa40457df83be4bbade17065316e",
+    "R00_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R00_x.npy": "44c5f300d684d62788beb354f61325e7",
+    "R01_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R01_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R01_truth.json": "3097d4f377d8d4dd821907868c3f9abd",
+    "R01_tx.npy": "9f0322aa6a60f7e5d6c73dc73a7826f4",
+    "R01_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R01_x.npy": "00f2ac08eeea95e03e17b73e822bd2ad",
+    "R02_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R02_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R02_truth.json": "2936650d975b772f4a489082638464ae",
+    "R02_tx.npy": "0a71b64c6dc5f77c221783408959c292",
+    "R02_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R02_x.npy": "616e9e6898decb9e927ed0cf8d2a5428"
+   },
+   "set": "5ea965ce2b71f07f2b62c0f9550bcaa8"
+  },
+  "89_915": {
+   "files": {
+    "R00_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R00_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R00_truth.json": "793eac66fa3546302187c2041c0a812d",
+    "R00_tx.npy": "50c37a2b3dbf671db699848968b7a008",
+    "R00_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R00_x.npy": "2cfaaa45f33889b0cf7ac48699bf4d15",
+    "R01_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R01_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R01_truth.json": "1e1a3fd6cfcdf390309d243e54a4ddd7",
+    "R01_tx.npy": "7144be3fd79dffde5395a1d4e41e47ae",
+    "R01_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R01_x.npy": "633725ce24a0353111d793c27715d61d",
+    "R02_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R02_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R02_truth.json": "7371b0bb497c7312989fc1a9c2cbe54c",
+    "R02_tx.npy": "c5877a148fd58e3caed374cbc37d8aa4",
+    "R02_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R02_x.npy": "4ba04ad39c9886ff0d3067a54e24532b"
+   },
+   "set": "0605997db5b7bf07ef645dcf629144a3"
+  },
+  "77_433": {
+   "files": {
+    "R00_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R00_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R00_truth.json": "c05a3a54c21f9ac03d75872200b05cfb",
+    "R00_tx.npy": "a97dd3c44ba26e441867ada6dcc3635c",
+    "R00_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R00_x.npy": "fe78cc6caa4d024d04c3d5c701c37612",
+    "R01_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R01_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R01_truth.json": "a74ccc637aac4424a7b2f68e26fe5757",
+    "R01_tx.npy": "d0adee5182a7a668883bd3a6dbd92705",
+    "R01_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R01_x.npy": "574f66db016bfd6736d37f18df5f90e5",
+    "R02_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R02_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R02_truth.json": "524e4473b0656ff12b37f43864f97c17",
+    "R02_tx.npy": "e2bf1abfc277f51796647200dfdfc3a8",
+    "R02_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R02_x.npy": "413f98d9a7a1f8c6263393257594a7d9"
+   },
+   "set": "a55daab4ffebf52a7dc297515ee53fe8"
+  },
+  "77_915": {
+   "files": {
+    "R00_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R00_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R00_truth.json": "155d90082f727b7a1416121df4916416",
+    "R00_tx.npy": "48a875e0e8f5500ea20929ebf9cb2a44",
+    "R00_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R00_x.npy": "cc7fd736cebb910c106c9ecc16dd996b",
+    "R01_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R01_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R01_truth.json": "4824b04c427ba887bcd6ed9c64b40840",
+    "R01_tx.npy": "64e013c846fe1d66c49605a9d5a3a757",
+    "R01_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R01_x.npy": "f72a280283eb20d04f379426b0783212",
+    "R02_run.npy": "e039f496acf6a196d3f46cf2a8568957",
+    "R02_session.npy": "a35a61adebd96975038fd003c08eb7b5",
+    "R02_truth.json": "8062d9116b79ca360275e85688302d8e",
+    "R02_tx.npy": "c671b635e347b388e79b456241bf7c3e",
+    "R02_txrun.npy": "21eb36865e68e23b23a21b085dac9ab2",
+    "R02_x.npy": "f03d620d5cdbc0ce5b8a7477649183ac"
+   },
+   "set": "9eee330fc7b5f63f21098fffeb9e7ce9"
+  }
+ }
 }

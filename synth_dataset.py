@@ -2023,7 +2023,8 @@ def _hash_child(rng):
 # streams are seeded [x, *salt, tag]; pn_run (0) and pa_mod_phase (4) are the two older
 # constructions whose integer never enters a seed.
 _RNG_TAGS = {"pn_run": 0, "pa_mod_bb": 1, "pn_far": 2, "channel": 3, "pa_mod_phase": 4,
-             "gap_noise": 5, "leak_lattice": 6, "hw_clock": 7, "inburst_dc": 8, "hw_image": 9}
+             "gap_noise": 5, "leak_lattice": 6, "hw_clock": 7, "inburst_dc": 8, "hw_image": 9,
+             "fast_noise": 10}          # fast_run.py's noise and floor (seeds its SFC64 stream)
 assert len(set(_RNG_TAGS.values())) == len(_RNG_TAGS)
 
 

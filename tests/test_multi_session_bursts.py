@@ -3,7 +3,8 @@
 Named inputs and expected outputs (tiny = 3 radios x 2 sessions x 2 runs x 4 bursts, seed 0, at each of the four
 configs, built once per config with 2 workers):
   P1  the tiny files' md5 equal tests/multi_session_hashes.json (set.json by its content without provenance); compared
-      only on the numpy and scipy versions stored there, as tests/test_regression.py
+      only on the numpy and scipy versions stored there, as tests/test_regression.py. default: the script as it runs;
+      configs (recorded before 2026-12-14): measured_image=False, the opt-out, at every config
   F   files: x (16, 6500) complex64 at unit data rms, run 1 1 1 1 2 2 2 2 3 .. 4, session 1 x 8 then 2 x 8, tx (4, 6500)
       complex64 with txrun 1 2 3 4, 4 truth rows per radio with run, session, j; set.json's md5 match the files; no .part file; set.json, plan.json and
       truth hold no absolute path
@@ -42,6 +43,28 @@ configs, built once per config with 2 workers):
   P16 from the bursts at 89_433 and 77_915, leak -45 dBc, carrier offset 0: the null tail's variance reads the drawn
       noise SNR within 0.3 dB at 40 and 50 dB, slope -1 within 0.3 dB per 10 dB
   P9  the script, this test and the doc lines name no private path
+--capture-runs (2026-12-12):
+  P17 kept bursts: 50 -> 0, 15, 31, 46 .. 761; every count 2 .. 762 gives q 761 // (n - 1) (761 is prime, so no
+      rounding case), first 0, last 761, strictly increasing; 1 -> [0]; 762 and more -> every burst once
+  P18 clock_line: starts on a line (offset 0.3 / -0.45 / 0 sample, clock 2.5 / -3 / 0 ppm) rounded to the sample: the
+      line within 0.6 sample; two wrong starts (+125, -2000) are left out; every start moved 125: the line through 0
+  P19 leak angle: the table's summary -141 / 43 / 17 deg at 89_433 and -27 / 20 / 6 at 77_433 (numpy's circular mean
+      and sd agree), none at 915; 300 radios: angle = mean + sd e mod 2 pi with the normal e behind the uniform angle,
+      circular mean within 3 sd / sqrt 300, circular sd within 3 sd / sqrt 600; every other fingerprint unchanged;
+      915 unchanged; the run spread the table's median (20 deg at 915)
+  P20 cut with a keep list: the kept bursts and slots of the capture's cut of every burst; a lost kept burst is filled
+      (1), a lost burst between kept ones is not counted; slot 1 made silent: the grid still starts at slot 1, filled
+  P21 leak turn, closed form: a capture run at 89_433 without noise, phase noise, modulation, receiver DC or spur, 50
+      kept bursts: in each burst's carrier frame the null tail turns 360 x lo_leak_offset_hz x 6525 / 5e6 = -0.2537
+      deg per burst period, within 3 x 1 / 761
+  P22 tiny sets with the option (and the earlier IQ draw) at 89_433 and 77_915: every run's truth kept 0 253 507 761, first_burst 0, first slot 1
+      (a missed slot 1 is filled: P20), no off-slot run;
+      md5 pinned (capture_runs in tests/multi_session_hashes.json); without it P1's pins are unchanged
+  P23 command line: --capture-runs --dry-run prints the capture and angle lines (uniform at 915) and writes nothing;
+      a build stopped with the option is refused without it; --help names it
+  P24 starts_fast on a fast_run capture at each config: the same starts as rx_spur._starts, without and with a
+      carrier offset taken off (1234.5 Hz)
+  (P20-P22 and P24 build their captures with fast_run.synth_run_fast, as _radio_job does with the option)
     python -m pytest -q tests/test_multi_session_bursts.py
 """
 import contextlib
@@ -61,7 +84,9 @@ import scipy.stats
 G = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(G))
 sys.path.insert(0, str(G / "examples"))
+sys.path.insert(0, str(G / "tests"))
 import multi_session_bursts as ms  # noqa: E402
+import pin_setup  # noqa: E402
 
 pytestmark = pytest.mark.slow           # fleet reads (about 6 s per config) and 15 small builds: about 3 min
 TINY = dict(n_radios=3, n_sessions=2, runs=2, bursts=4)
@@ -93,12 +118,19 @@ def tiny(tmp_path_factory):
 
 @pytest.mark.parametrize("config", ms.CONFIGS)
 def test_pins(tiny, config):
-    if (np.__version__, scipy.__version__) != (PINS["numpy"], PINS["scipy"]):
-        pytest.skip(f"hashes recorded with numpy {PINS['numpy']} / scipy {PINS['scipy']}; "
-                    f"this is numpy {np.__version__} / scipy {scipy.__version__}")
-    want = PINS["configs"][config]
+    pin_setup.skip_unless_recorded(PINS)
+    want = PINS["default"][config]
     assert _files(tiny[config]) == want["files"]
     assert _set_md5(tiny[config]) == want["set"]
+
+
+@pytest.mark.parametrize("config", ms.CONFIGS)
+def test_opt_out_pins(tmp_path, config):
+    """--no-measured-image restores the output of before 2026-12-14."""
+    pin_setup.skip_unless_recorded(PINS)
+    out, want = _build(tmp_path / "o", config, measured_image=False), PINS["configs"][config]
+    assert _files(out) == want["files"]
+    assert _set_md5(out) == want["set"]
 
 
 @pytest.mark.parametrize("config", ms.CONFIGS)
@@ -137,9 +169,11 @@ MOVE_WANT = {"89_433": (0.318, 0.36, 1.31, 2.22), "77_433": (0.284, 0.342, 0, 0.
 
 
 @pytest.mark.parametrize("config", ms.CONFIGS)
-def test_movement_design(config):
-    off = ms.design(config, 50, 2, 0, move=False)
-    on = ms.design(config, 50, 2, 0, move=True)
+@pytest.mark.parametrize("image", [True, False])
+def test_movement_design(config, image):
+    off = ms.design(config, 50, 2, 0, move=False, measured_image=image)
+    on = ms.design(config, 50, 2, 0, move=True, measured_image=image)
+    iq = "image" if image else "iq"
     own_sd, common_sd = on["move_sd"]["own"], on["move_sd"]["common"]
     assert list(ms.FP[config]) == FP_LISTS[config] + ["leak_dbc", "pn_1k_db", "leak_angle_rad"]
     re, im, im_c, leak = MOVE_WANT[config]
@@ -159,8 +193,8 @@ def test_movement_design(config):
     ci = [keys.index(k) for k in common_sd]
     Lc = np.linalg.cholesky(R[np.ix_(ci, ci)]) if ci else None
     for c0, c1 in zip(off["cells"], on["cells"]):
-        assert {k: c0[k] for k in ("radio", "session", "iq", "common", "own", "nuisance")} == \
-               {k: c1[k] for k in ("radio", "session", "iq", "common", "own", "nuisance")}
+        assert {k: c0[k] for k in ("radio", "session", iq, "common", "own", "nuisance")} == \
+               {k: c1[k] for k in ("radio", "session", iq, "common", "own", "nuisance")}
         base = on["radio_fp"][c1["radio"]]
         assert c0["fp"] == base
         eo, ec = c1["move"]["e_own"], c1["move"]["e_common"]
@@ -181,12 +215,16 @@ def test_movement_design(config):
     assert max(abs(v) for v in eo_all) <= ms.MOVE_ZMAX / ms.MOVE_ZSD
 
 
-def test_movement_off_keeps_runs(tiny, tmp_path):
-    out = _build(tmp_path / "off", "89_433", move=False)
+@pytest.mark.parametrize("image", [True, False])
+def test_movement_off_keeps_runs(tiny, tmp_path, image):
+    out = _build(tmp_path / "off", "89_433", move=False, measured_image=image)
+    on = tiny["89_433"] if image else _build(tmp_path / "on", "89_433", measured_image=False)
+    # with the measured image the IQ pair is derived from the PA, which moves; the image itself does not
+    iq = ("image_radio", "image_run") if image else ("iq_amp_db", "iq_phase_deg")
     keep = ("first_burst", "first_slot", "ref_ppm", "cp0_samp", "phi0_rad", "dc_phase_rad", "noise_snr_db",
-            "isi_shift_khz", "iq_amp_db", "iq_phase_deg", "transient_level_deg", "rx_dc_frac", "pa_mod_phase_rad")
+            "isi_shift_khz", *iq, "transient_level_deg", "rx_dc_frac", "pa_mod_phase_rad")
     for r in ("R00", "R01", "R02"):
-        a = json.loads((tiny["89_433"] / f"{r}_truth.json").read_text())
+        a = json.loads((on / f"{r}_truth.json").read_text())
         b = json.loads((out / f"{r}_truth.json").read_text())
         assert [{k: q[k] for k in keep} for q in a] == [{k: q[k] for k in keep} for q in b]
         assert [q["pa_b_re"] for q in a] != [q["pa_b_re"] for q in b]
@@ -395,7 +433,7 @@ def test_ties(joint):
 def test_stream_keys(tmp_path, monkeypatch):
     """Every key the design and the runs use (50 radios x 2 sessions, one run of one burst per cell, four configs):
     under a tag with keys of two lengths none is shorter than 4 words (numpy pads a shorter key with zeros), and the
-    distinct keys give distinct SeedSequence states and distinct first draws."""
+    distinct keys give distinct SeedSequence states and distinct first draws. With and without the measured image, which has two tags."""
     real, seen = np.random.default_rng, []
 
     def record(*a, **k):
@@ -404,14 +442,14 @@ def test_stream_keys(tmp_path, monkeypatch):
             seen.append(tuple(key))
         return real(*a, **k)
     monkeypatch.setattr(np.random, "default_rng", record)
-    for c in ms.CONFIGS:
-        d = ms.design(c, 50, 2, 0)
+    for c, image in [(c, image) for c in ms.CONFIGS for image in (False, True)]:    # False: --no-measured-image's keys
+        d = ms.design(c, 50, 2, 0, measured_image=image)
         tpl = ms._fleet_profiles(c)[1][0]
         for i, r in enumerate(d["radios"]):
             cells = [x for x in d["cells"] if x["radio"] == r]
             (tmp_path / c).mkdir(exist_ok=True)
             with contextlib.redirect_stdout(io.StringIO()):
-                ms._radio_job((str(tmp_path / c), r, i, c, cells, tpl, 0, 1, 1, False, True))
+                ms._radio_job((str(tmp_path / c), r, i, c, cells, tpl, 0, 1, 1, False, True, False))
     monkeypatch.setattr(np.random, "default_rng", real)
     keys = sorted(set(seen))
     for tag in ms.TAGS.values():
@@ -476,6 +514,182 @@ def test_tail_noise(config):
 def test_load(tiny):
     x, y, s, r = ms.load(tiny["77_433"], ["R02"])
     assert x.shape == (16, ms.L) and set(y.tolist()) == {2} and s.tolist() == [1] * 8 + [2] * 8 and r[-1] == 4
+
+
+# ---------------------------------------------------------------- --capture-runs (2026-12-12)
+
+CAPTURE_CONFIGS = ("89_433", "77_915")       # the measured leak angle, and a config without it
+
+
+@pytest.fixture(scope="module")
+def tiny_capture(tmp_path_factory):
+    root = tmp_path_factory.mktemp("cap")
+    return {c: _build(root / c, c, capture_runs=True, measured_image=False) for c in CAPTURE_CONFIGS}
+
+
+def test_kept_bursts():
+    k = ms.kept_bursts(50)
+    assert len(k) == 50 and k[:4] == [0, 15, 31, 46] and k[-1] == 761
+    assert ms.kept_bursts(1) == [0] and ms.kept_bursts(762) == ms.kept_bursts(900) == list(range(762))
+    for n in range(2, 763):                     # 761 is prime, so q 761 / (n - 1) is never within rounding of an integer
+        k = ms.kept_bursts(n)
+        assert k == [q * 761 // (n - 1) for q in range(n)], n
+        assert k[0] == 0 and k[-1] == 761 and all(b > a for a, b in zip(k, k[1:])), n
+
+
+def test_capture_angle_law():
+    named = {"89_433": (-141, 43, 17), "77_433": (-27, 20, 6)}
+    table = json.loads((G / "data" / "leak_phase.json").read_text(encoding="utf-8"))["configs"]
+    for config in ms.CONFIGS:
+        la = ms.leak_angle_fleet(config)
+        if config not in named:
+            assert la is None and config not in table, config
+            continue
+        assert tuple(round(math.degrees(la[k])) for k in ("mean_rad", "sd_rad", "run_sd_rad")) == named[config]
+        z = np.exp(1j * np.array([v[0] for v in table[config].values()])).mean()     # numpy, a second way
+        assert abs(np.angle(z) - la["mean_rad"]) < 1e-12 and abs(np.sqrt(-2 * np.log(abs(z))) - la["sd_rad"]) < 1e-12
+        assert la["run_sd_rad"] == float(np.median([v[1] for v in table[config].values()])) and la["radios"] == 24
+
+
+@pytest.mark.parametrize("config", ms.CONFIGS)
+def test_capture_angle_draw(config):
+    la = ms.leak_angle_fleet(config)
+    ang = []
+    for i in range(300):
+        on, off = ms.radio_fp(0, i, config, True), ms.radio_fp(0, i, config)
+        assert {k: v for k, v in on.items() if k != "leak_angle_rad"} == {k: v for k, v in off.items()
+                                                                          if k != "leak_angle_rad"}
+        if la is None:
+            assert on == off
+            continue
+        e = float(scipy.special.ndtri(off["leak_angle_rad"] / (2 * math.pi)))     # the normal behind the uniform angle
+        assert abs(math.remainder(on["leak_angle_rad"] - la["mean_rad"] - la["sd_rad"] * e, 2 * math.pi)) < 1e-9
+        assert 0 <= on["leak_angle_rad"] < 2 * math.pi
+        ang.append(on["leak_angle_rad"])
+    if la is not None:
+        z = np.exp(1j * np.array(ang)).mean()
+        assert abs(math.remainder(float(np.angle(z)) - la["mean_rad"], 2 * math.pi)) <= 3 * la["sd_rad"] / math.sqrt(300)
+        assert abs(math.sqrt(-2 * math.log(abs(z))) - la["sd_rad"]) <= 3 * la["sd_rad"] / math.sqrt(600)
+    cell = ms.design(config, 1, 1, 0, capture_runs=True)["cells"][0]
+    var = ms.cell_profile(ms._fleet_profiles(config)[1][0], config, cell, capture_runs=True)[1]
+    assert var["leak_phase_rad"]["sd"] == (ms.LEAK_ANGLE_RUN_SD if la is None else la["run_sd_rad"])
+
+
+def _capture_run(config, rng_seed, quiet=False):
+    """One --capture-runs run of the first cell of a 1-radio design: (tx, rx, profile). quiet: no noise, phase noise,
+    gain-89 modulation, receiver DC or receiver spur."""
+    cell = ms.design(config, 1, 1, 0, capture_runs=True)["cells"][0]
+    prof, var = ms.cell_profile(ms._fleet_profiles(config)[1][0], config, cell, capture_runs=True, noiseless=quiet,
+                                pa_mod=not quiet)
+    if quiet:
+        prof["rx_dc_frac"] = 0.0
+        prof["rx_spur"] = {**prof["rx_spur"], "amps_rad": [0.0] * len(prof["rx_spur"]["amps_rad"])}
+    with contextlib.redirect_stdout(io.StringIO()):          # as _radio_job builds a capture (fast_run)
+        tx, rx, _ = ms.fast_run.synth_run_fast(prof, var, np.random.default_rng(rng_seed), {}, ms.RUN_LEN + 2)
+    return tx, rx, prof
+
+
+def test_clock_line():
+    # bound: rounding (0.5) plus the fit's own error, a line through 762 starts rounded to the sample (sd 1 / sqrt 12):
+    # about 2 x 0.29 / sqrt(762) = 0.02 samples at the ends; 0.1 is 5 times that
+    S, tol = ms.sd.BURST_SPACING, 0.5 + 0.1
+    for c, ppm in ((0.3, 2.5), (-0.45, -3.0), (0.0, 0.0)):
+        true = {k: k * S + c + ppm * 1e-6 * k * S for k in range(1, 763)}
+        det = {k: round(v) for k, v in true.items()}
+        at = ms.clock_line(det, S)
+        assert all(abs(at(k) - true[k]) <= tol for k in det), (c, ppm)              # on the line
+        moved = {**det, 300: det[300] + 125, 301: det[301] - 2000}                  # two wrong starts: left out
+        clean = ms.clock_line({k: v for k, v in det.items() if k not in (300, 301)}, S)
+        assert all(ms.clock_line(moved, S)(k) == clean(k) for k in det), (c, ppm)
+        shifted = {k: v + 125 for k, v in det.items()}                               # every start moved
+        at0 = ms.clock_line(shifted, S)
+        assert all(abs(at0(k) - (true[k] - c)) <= tol for k in det), (c, ppm)       # the line through 0
+    assert ms.clock_line({5: 5 * S}, S)(9) == 9 * S                                  # one start: the slots
+
+
+def test_capture_cut():
+    tx, rx, _ = _capture_run("89_433", 3)
+    keep = ms.kept_bursts(12)
+    full, slots_full, _ = ms.cut(rx, tx, ms.RUN_LEN, list(range(ms.RUN_LEN)))
+    b, slots, n = ms.cut(rx, tx, ms.RUN_LEN, keep)
+    assert slots == [1 + k for k in keep] == [slots_full[k] for k in keep] and np.array_equal(b, full[keep])
+    assert n["recut_bursts"] == n["filled_bursts"] == 0
+    S = ms.sd.BURST_SPACING
+    for slot, filled in ((slots[3], 1), (slots[3] + 1, 0)):   # a kept burst lost, then one between kept bursts
+        y = np.array(rx, copy=True)
+        y[slot * S:(slot + 1) * S] = 1e-6 * np.random.default_rng(0).standard_normal(S)
+        b2, slots2, n2 = ms.cut(y, tx, ms.RUN_LEN, keep)
+        assert slots2 == slots and n2["filled_bursts"] == filled, slot
+        assert np.array_equal(np.delete(b2, 3, 0), np.delete(b, 3, 0)) and (filled or np.array_equal(b2, b))
+    # slot 1 made silent: the grid still starts at slot 1, which is filled; and so when slot 0 is seen
+    y = np.array(rx, copy=True)
+    y[S:2 * S] = 1e-6 * np.random.default_rng(1).standard_normal(S)
+    b3, slots3, n3 = ms.cut(y, tx, ms.RUN_LEN, keep)
+    assert slots3 == slots and n3["filled_bursts"] == 1 and np.array_equal(b3[1:], b[1:])
+    det0 = ms.clock_line({0: 2, **{k: k * S for k in range(2, 50)}}, S)          # slot 0 detected, slot 1 not
+    assert det0(1) == S
+
+
+@pytest.mark.parametrize("config", ms.CONFIGS)
+def test_starts_fast(config):
+    tx, rx, _ = _capture_run(config, 7)
+    pre = np.asarray(tx, np.complex128)[:ms.DS]
+    r = np.asarray(rx, np.complex128)
+    f0 = 1234.5
+    assert np.array_equal(ms.starts_fast(rx, pre, ms.L), ms.rx_spur._starts(r, pre, ms.L))
+    assert np.array_equal(ms.starts_fast(rx, pre, ms.L, f0),
+                          ms.rx_spur._starts(r * np.exp(-2j * np.pi * f0 * np.arange(len(r)) / ms.sd.FS), pre, ms.L))
+
+
+def test_capture_leak_turn():
+    tx, rx, prof = _capture_run("89_433", 5, quiet=True)
+    keep = ms.kept_bursts(50)
+    b = ms.cut(rx, tx, ms.RUN_LEN, keep)[0].astype(np.complex128)
+    t = np.asarray(tx[:ms.L], np.complex128)
+    c0 = (b[:, ms.DS:ms.DE] @ np.conj(t[ms.DS:ms.DE])) / np.vdot(t[ms.DS:ms.DE], t[ms.DS:ms.DE])
+    ang = np.degrees(np.unwrap(np.angle(b[:, ms.DE + 50:].mean(1) / c0)))
+    slope = np.polyfit(keep, ang, 1)[0]
+    # per-burst error: the cut starts on whole samples while the clock moves the true start by fractions, and the
+    # one-tap gain's phase follows the timing (here about 1.5 deg per sample): a sawtooth of at most 1 deg (half a
+    # sample at 2 deg per sample), which moves a slope over 761 burst periods by at most 3 x 1 / 761
+    want = 360 * prof["lo_leak_offset_hz"] * ms.sd.BURST_SPACING / ms.sd.FS
+    assert abs(want + 0.2537) < 1e-4 and abs(slope - want) <= 3 * 1.0 / 761, (slope, want)
+
+
+@pytest.mark.parametrize("config", CAPTURE_CONFIGS)
+def test_capture_pins(tiny_capture, config):
+    out = tiny_capture[config]
+    s = json.loads((out / "set.json").read_text())
+    assert s["capture_runs"] is True and s["kept_bursts"] == ms.kept_bursts(4) == [0, 253, 507, 761]
+    for r in s["radio_names"]:
+        assert np.load(out / f"{r}_x.npy").shape == (16, ms.L)
+        for q in json.loads((out / f"{r}_truth.json").read_text()):
+            # capture burst k is slot 1 + k always (a missed slot 1 is filled): no off-slot run
+            assert q["kept"] == [0, 253, 507, 761] and q["first_burst"] == 0 and q["first_slot"] == 1
+    assert not s.get("off_slot_runs")
+    assert s["files_md5"] == _files(out)
+    pin_setup.skip_unless_recorded(PINS)
+    want = PINS["capture_runs"][config]
+    assert _files(out) == want["files"] and _set_md5(out) == want["set"]
+
+
+def test_capture_cli(tmp_path):
+    for config, text in (("89_433", "the measured fleet's, circular mean -141 deg, sd 43 deg, run sd 17 deg"),
+                         ("77_915", "uniform on the circle, as without it")):
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o):
+            ms.main(["--tiny", "--capture-runs", "--dry-run", "--config", config, "--out", str(tmp_path / "dry")])
+        assert "--capture-runs: each run is a capture of 762 bursts, 764 generated, 4 kept" in o.getvalue(), config
+        assert text in o.getvalue(), config
+    assert not (tmp_path / "dry").exists()
+    with contextlib.redirect_stdout(io.StringIO()), pytest.raises(RuntimeError, match="stopped after 1"):
+        ms.build("77_915", tmp_path / "s", 2, 1, 1, 4, workers=1, capture_runs=True, stop_after=1)
+    with contextlib.redirect_stdout(io.StringIO()), pytest.raises(SystemExit, match="capture_runs"):
+        ms.build("77_915", tmp_path / "s", 2, 1, 1, 4, workers=1)
+    help_text = io.StringIO()
+    with contextlib.redirect_stdout(help_text), pytest.raises(SystemExit):
+        ms.main(["--help"])
+    assert "--capture-runs" in help_text.getvalue()
 
 
 def test_no_private_path():

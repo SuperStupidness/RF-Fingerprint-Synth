@@ -274,8 +274,7 @@ def test_cli_pairs():
 def test_leak_place_b0_is_default(tmp_path):
     """At b = 0 (77_433) the leak's place changes nothing: --leak-before-pa and --leak-after-pa both give the stored
     default hashes (profile.json less --leak-after-pa's own key and the default's leak_before_pa)."""
-    if (np.__version__, scipy.__version__) != (tr.STORED["numpy"], tr.STORED["scipy"]):
-        pytest.skip(f"hashes recorded with numpy {tr.STORED['numpy']} / scipy {tr.STORED['scipy']}")
+    tr.pin_setup.skip_unless_recorded(tr.STORED)
     c = tr.STORED["cases"]["default_77_433_3_bursts"]
     tr._check_reads(c)
     assert tr.run_hashes([*c["args"], "--leak-before-pa"], tmp_path / "on") == c["current"]
